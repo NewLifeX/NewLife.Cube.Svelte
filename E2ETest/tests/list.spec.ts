@@ -90,7 +90,12 @@ test.describe('实体列表增强', () => {
     await page.goto('/School/TestConfig');
     await expect(page.getByRole('heading', { name: 'IoTSetting' })).toBeVisible();
     await expect(page.getByText('RPC服务端口').first()).toBeVisible();
-    await expect(page.getByRole('button', { name: '保存' })).toBeVisible();
+    const save = page.getByRole('button', { name: '保存' });
+    await expect(save).toBeVisible();
+
+    // 原值保存，验证配置页提交链路（不修改实际配置项）
+    await save.click();
+    await expect(page.getByTestId('toast').filter({ hasText: '保存成功' })).toBeVisible();
   });
 
   test('元数据不可用的路径给出友好降级', async ({ page }) => {

@@ -77,6 +77,26 @@ test.describe('导航与布局', () => {
     expect(await page.evaluate(() => localStorage.getItem('cube-language'))).toBe(target);
   });
 
+  test('工作台卡片可隐藏、保存并重置布局', async ({ page }) => {
+    await login(page);
+    await page.getByRole('button', { name: '编辑布局' }).click();
+    await expect(page.getByRole('button', { name: '保存' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '重置' })).toBeVisible();
+
+    const systemCard = page.locator('[data-widget="SysInfo"]');
+    await expect(systemCard).toBeVisible();
+    await systemCard.getByRole('button', { name: '隐藏' }).click();
+    await expect(page.getByText('已隐藏的卡片')).toBeVisible();
+    await expect(page.getByRole('button', { name: /系统信息（点击恢复）/ })).toBeVisible();
+
+    await page.getByRole('button', { name: '保存' }).click();
+    await expect(page.getByText('布局已保存')).toBeVisible();
+
+    await page.getByRole('button', { name: '重置' }).click();
+    await expect(page.getByText('布局已重置')).toBeVisible();
+    await expect(page.locator('[data-widget="SysInfo"]')).toBeVisible();
+  });
+
   test('用户菜单提供个人资料与安全设置入口', async ({ page }) => {
     await login(page);
     await page.getByTestId('user-menu').click();
