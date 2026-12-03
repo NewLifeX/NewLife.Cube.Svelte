@@ -16,8 +16,9 @@ The **Svelte skin** for the third-generation Web API front end of Cube (NewLife.
 - Metadata driven: lists, forms, search and detail pages are rendered from backend `meta`; adding an entity needs no front-end work.
 - Shared npm core: uses `@newlifex/cube` for API, page logic, field mapping and auth; the framework-agnostic core is shared by all Cube skins.
 - Skin switching: Cube auto-discovers referenced skin packages; switch with the `SpaSkin` setting.
-- Feature parity with Cube.Vue / Cube.React: sign-in (captcha, MFA, tenant, OAuth), registration, password recovery, account activation, workbench, account center (profile/security), tree tables, column settings, import/export, developer actions, menu search, multi-tab navigation, theming and UI language.
-- Two test layers: Vitest for utility modules, Playwright for sign-in, navigation, entity CRUD, config pages, permissions, account center and list enhancements.
+- Feature parity with Cube.Vue / Cube.React: sign-in (captcha, MFA, tenant, OAuth), registration, password recovery, account activation, workbench, account center (profile/security), tree tables, column settings, import/export, developer actions, menu search (Ctrl+K), multi-tab navigation, theming and UI language.
+- AI assistant: floating launcher and chat panel with SSE streaming (`POST /Ai/AiChat`), tool-call cards, Markdown/Mermaid rendering, `run_js` round-trip and AI form filling.
+- Two test layers: Vitest for utility modules and AI protocol safety, Playwright for sign-in, navigation, entity CRUD, config pages, account center, list enhancements and the AI panel.
 
 ## Documentation
 
