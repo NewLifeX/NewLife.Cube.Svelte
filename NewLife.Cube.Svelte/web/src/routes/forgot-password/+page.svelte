@@ -10,8 +10,11 @@
 -->
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import { onMount } from 'svelte';
   import { getApi } from '$lib/api';
   import { siteTitle } from '$lib/stores/app';
+  import { validatePassword } from '$lib/utils/password';
+  import type { LoginConfig } from '@newlifex/cube';
 
   /** 新密码最小长度，与后端弱密码门限一致 */
   const minLength = 6;
@@ -26,8 +29,23 @@
   let submitting = $state(false);
   let countdown = $state(0);
   let error = $state('');
+  let config = $state<LoginConfig | null>(null);
+  let channelUnavailable = $state(false);
 
   let timer: ReturnType<typeof setInterval> | null = null;
+
+  onMount(async () => {
+    try {
+      const res = await getApi().user.getLoginConfig();
+      config = res?.data ?? null;
+      const sms = config?.login?.sms === true;
+      const mail = config?.login?.mail === true;
+      channelUnavailable = !sms && !mail;
+      channel = sms ? 'Sms' : 'Mail';
+    } catch {
+      /* 配置失败时默认短信通道 */
+    }
+  });
 
   /** 按账号格式自动切换发码渠道（含 @ 视为邮箱） */
   function onUsernameInput() {
@@ -85,6 +103,11 @@
       error = `新密码不少于${minLength}位`;
       return;
     }
+    const strengthError = validatePassword(newPassword, config?.security);
+    if (strengthError) {
+      error = strengthError;
+      return;
+    }
     if (newPassword !== confirmPassword) {
       error = '两次输入的密码不一致';
       return;
@@ -116,7 +139,11 @@
         <div class="mb-4 p-3 rounded-md bg-red-50 text-red-600 text-sm dark:bg-red-900/30 dark:text-red-400">{error}</div>
       {/if}
 
-      {#if step === 'account'}
+      {#if channelUnavailable}
+        <div class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-700">
+          站点未开启短信或邮件通道，暂不支持自助重置密码，请联系管理员
+        </div>
+      {:else if step === 'account'}
         <form onsubmit={(e) => { e.preventDefault(); handleSendCode(); }} class="space-y-4">
           <div>
             <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary)" for="forgot-username">手机号或邮箱</label>
