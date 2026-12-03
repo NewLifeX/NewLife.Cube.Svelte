@@ -241,7 +241,7 @@
                     </svg>
                   {/if}
                 </button>
-                {#if openKeys[item.name ?? ''] && !$collapsed}
+                {#if (openKeys[item.name ?? ''] || menuKeyword.trim()) && !$collapsed}
                   {#each item.children as child}
                     <a href={menuHref(child.url)} class="flex items-center py-2 pl-10 pr-4 text-sm text-gray-400 transition-colors hover:bg-white/10 hover:text-white {page.url.pathname === menuHref(child.url) ? 'bg-white/10 text-white' : ''}">
                       {child.displayName || child.name}
@@ -282,7 +282,7 @@
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
                     </svg>
                   </button>
-                  {#if openKeys[item.name ?? '']}
+                  {#if openKeys[item.name ?? ''] || menuKeyword.trim()}
                     {#each item.children as child}
                       <a href={menuHref(child.url)} class="flex items-center py-2 pl-10 pr-4 text-sm text-gray-400 transition-colors hover:bg-white/10 hover:text-white">
                         {child.displayName || child.name}
