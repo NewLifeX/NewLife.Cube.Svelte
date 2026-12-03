@@ -1,4 +1,4 @@
 <Solution>
-  <Project Path="CubeDemo/SvelteCubeDemo.csproj" />
+  <Project Path="UserCenter/UserCenter.csproj" />
   <Project Path="NewLife.Cube.Svelte/NewLife.Cube.Svelte.csproj" />
 </Solution>
