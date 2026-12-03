@@ -37,10 +37,10 @@ describe('Svelte 用户 Store', () => {
   });
 
   it('显示名优先取 DisplayName，缺省回退用户名', () => {
-    user.set({ displayName: '大石头', name: 'stone' });
+    user.set({ id: 1, displayName: '大石头', name: 'stone' });
     expect(get(displayName)).toBe('大石头');
 
-    user.set({ name: 'stone' });
+    user.set({ id: 1, name: 'stone', displayName: '' });
     expect(get(displayName)).toBe('stone');
 
     user.set(null);
