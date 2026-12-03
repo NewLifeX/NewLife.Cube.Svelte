@@ -8,7 +8,7 @@
     "unlink:local": "pnpm unlink @newlifex/cube && pnpm install",
     "test:unit": "vitest run --config vitest.config.ts",
     "dev": "vite dev --port 5186",
-    "build": "vite build",
+    "build": "svelte-kit sync && vite build",
     "preview": "vite preview --port 5186",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
   },
