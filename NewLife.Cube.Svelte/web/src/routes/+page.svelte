@@ -216,22 +216,22 @@
     <button class="mt-3 rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" onclick={load}>重试</button>
   </div>
 {:else}
-  <div class="mb-6 flex items-center justify-between gap-4">
-    <div>
+  <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+    <div class="min-w-0">
       <h2 class="text-2xl font-bold">{greeting}，{view?.displayName || $displayName || '-'}</h2>
       <p class="mt-1 text-sm" style="color: var(--text-secondary)">
         {today}{view?.roleText ? ` · ${view.roleText}` : ''}
       </p>
     </div>
-    <div class="flex gap-2">
+    <div class="flex shrink-0 gap-2">
       {#if layoutEditing}
-        <button class="rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={savingLayout} onclick={saveLayoutChanges}>保存</button>
-        <button class="rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={savingLayout} onclick={resetLayoutChanges}>重置</button>
-        <button class="rounded px-3 py-1.5 text-sm" onclick={cancelLayoutEdit}>完成</button>
+        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={savingLayout} onclick={saveLayoutChanges}>保存</button>
+        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={savingLayout} onclick={resetLayoutChanges}>重置</button>
+        <button class="whitespace-nowrap rounded px-3 py-1.5 text-sm" onclick={cancelLayoutEdit}>完成</button>
       {:else}
-        <button class="rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" onclick={startLayoutEdit}>编辑布局</button>
+        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" onclick={startLayoutEdit}>编辑布局</button>
       {/if}
-      <button class="rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={loading} onclick={load}>
+      <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={loading} onclick={load}>
         刷新
       </button>
     </div>

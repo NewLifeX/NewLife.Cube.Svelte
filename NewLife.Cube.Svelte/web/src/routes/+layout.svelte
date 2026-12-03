@@ -69,6 +69,7 @@
 
   // 同步标签页：标题优先取菜单链，其次固定页面名，最后路径
   const PAGE_TITLES: Record<string, string> = {
+    '/': '首页',
     '/account/profile': '个人资料',
     '/account/security': '安全设置',
   };
@@ -215,8 +216,8 @@
     {#if !isNarrow}
       <aside class="flex flex-col overflow-y-auto transition-all duration-300"
         style="width: {$collapsed ? '64px' : '240px'}; background: var(--bg-sidebar)">
-        <div class="flex h-14 items-center border-b border-white/10 px-4 text-lg font-bold text-white">
-          {#if !$collapsed}<span class="truncate">{$siteTitle}</span>{/if}
+        <div class="flex min-h-14 items-center border-b border-white/10 px-4 py-2 text-sm font-bold leading-tight text-white">
+          {#if !$collapsed}<span class="break-words" title={$siteTitle}>{$siteTitle}</span>{/if}
         </div>
         {#if !$collapsed}
           <div class="px-3 py-2">
@@ -264,8 +265,8 @@
       <div class="fixed inset-0 z-40 flex">
         <button type="button" aria-label="关闭菜单" class="absolute inset-0 bg-black/40" onclick={() => (mobileOpen = false)}></button>
         <aside class="relative z-50 flex w-60 flex-col overflow-y-auto shadow-lg" style="background: var(--bg-sidebar)">
-          <div class="flex h-14 items-center justify-between border-b border-white/10 px-4 text-lg font-bold text-white">
-            <span class="truncate">{$siteTitle}</span>
+          <div class="flex min-h-14 items-center justify-between gap-2 border-b border-white/10 px-4 py-2 text-sm font-bold leading-tight text-white">
+            <span class="break-words" title={$siteTitle}>{$siteTitle}</span>
             <button type="button" class="text-white/80 hover:text-white" onclick={() => (mobileOpen = false)}>✕</button>
           </div>
           <div class="px-3 py-2">
@@ -321,7 +322,7 @@
         >
           <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" /></svg>
           <span class="hidden sm:inline">搜索菜单</span>
-          <kbd class="rounded border px-1 text-[10px]" style="border-color: var(--border)">Ctrl K</kbd>
+          <kbd class="hidden rounded border px-1 text-[10px] sm:inline" style="border-color: var(--border)">Ctrl K</kbd>
         </button>
 
         <div class="flex-1"></div>

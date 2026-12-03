@@ -197,6 +197,13 @@
     return ['textarea', 'html', 'markdown', 'json', 'richtext', 'code'].includes(itemType) || ((field.length ?? 0) >= 300);
   }
 
+  /** 字段说明。后端常把显示名直接放进描述，与标签相同时不再重复展示 */
+  function fieldHint(field: DataField): string {
+    const text = (field.description || '').trim();
+    const label = (field.displayName || field.name || '').trim();
+    return text && text !== label && text !== field.name ? text : '';
+  }
+
   function rowKeyOf(row: Record<string, unknown>): string | number | undefined {
     return readRowId(row) ?? (getFieldValue(row, pkField) as string | number | undefined);
   }
@@ -881,8 +888,8 @@
           <div class={isWideField(field) ? 'sm:col-span-2' : ''}>
             <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{field.displayName || field.name}</label>
             <FieldInput field={field} bind:value={configData[formKeyOf(field)]} />
-            {#if field.description}
-              <p class="mt-1 text-xs" style="color: var(--text-secondary)">{field.description}</p>
+            {#if fieldHint(field)}
+              <p class="mt-1 text-xs" style="color: var(--text-secondary)">{fieldHint(field)}</p>
             {/if}
           </div>
         {/each}
@@ -1157,8 +1164,8 @@
                 <FieldInput field={field} bind:value={formData[formKeyOf(field)]} />
                 {#if formErrors[field.name]}
                   <p class="mt-1 text-xs text-red-600" role="alert">{formErrors[field.name]}</p>
-                {:else if field.description}
-                  <p class="mt-1 text-xs" style="color: var(--text-secondary)">{field.description}</p>
+                {:else if fieldHint(field)}
+                  <p class="mt-1 text-xs" style="color: var(--text-secondary)">{fieldHint(field)}</p>
                 {/if}
               </div>
             {/each}
