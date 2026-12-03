@@ -162,7 +162,7 @@
     {/each}
   </select>
 {:else if isSelect}
-  <select class="input" value={value ?? ''} onchange={(e) => emit(e.currentTarget.value)}>
+  <select class="input" value={value === null || value === undefined ? '' : String(value)} onchange={(e) => emit(e.currentTarget.value)}>
     <option value="">请选择{label}</option>
     {#each options as opt}
       <option value={opt.value}>{opt.label}</option>
