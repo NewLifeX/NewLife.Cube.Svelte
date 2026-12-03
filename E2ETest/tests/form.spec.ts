@@ -24,7 +24,7 @@ test.describe('表单与 CRUD', () => {
     // 新增
     let modal = await openAddModal(page);
     await modal.getByPlaceholder('请输入名称').fill(name);
-    await modal.locator('select.input').selectOption({ label: '男' });
+    await modal.getByRole('combobox').filter({ hasText: '请选择性别' }).selectOption({ label: '男' });
     await modal.getByPlaceholder('请输入年龄').fill('18');
     await modal.getByPlaceholder('请输入体重').fill('60.5');
     await modal.getByPlaceholder('请输入存款').fill('100.5');

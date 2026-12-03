@@ -8,7 +8,7 @@ test.describe('认证与会话', () => {
     const errors = collectPageErrors(page);
     await page.goto('/login');
 
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('魔方Svelte皮肤示例');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('新生命用户中心');
     await expect(page.getByPlaceholder('请输入用户名')).toBeVisible();
     await expect(page.getByPlaceholder('请输入密码')).toBeVisible();
     await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
