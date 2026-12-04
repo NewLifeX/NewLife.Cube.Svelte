@@ -573,7 +573,7 @@
   }
   .layout-select select {
     height: 30px;
-    max-width: 92px;
+    max-width: 112px;
     border: 1px solid var(--border);
     border-radius: 5px;
     background: transparent;

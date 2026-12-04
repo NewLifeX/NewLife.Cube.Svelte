@@ -124,7 +124,7 @@
 </script>
 
 <div class="search-field">
-  <label class="search-label" for="search-{field.name}">{label}</label>
+  <label class="search-label" for="search-{field.name}">{$t(label)}</label>
 
   {#if descriptor.control === 'bool'}
     <select id="search-{field.name}" class="input search-input" bind:value={model[field.name]} data-testid="search-{field.name}">

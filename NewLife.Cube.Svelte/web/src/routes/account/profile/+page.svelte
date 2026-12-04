@@ -165,7 +165,7 @@
         </div>
         <div>
           <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('角色')}</label>
-          <input class="input" type="text" value={roleName || '-'} disabled />
+          <input class="input" type="text" value={roleName ? $t(roleName) : '-'} disabled />
         </div>
         <div>
           <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('昵称')}</label>

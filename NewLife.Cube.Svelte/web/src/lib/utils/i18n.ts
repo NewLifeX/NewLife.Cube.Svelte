@@ -13,8 +13,12 @@ const STORAGE_KEY = 'cube-language';
 /** 皮肤内置词表：中文原文 → [英文, 阿拉伯语?]，阿拉伯语缺省时回退英文 */
 const DICT: Record<string, [string, string?]> = {
   // 壳层
-  魔方管理平台: ['Magic Admin', 'لوحة إدارة ماجيك'],
+  魔方管理平台: ['NewLife Cube', 'لوحة إدارة ماجيك'],
   首页: ['Home', 'الرئيسية'],
+  管理员: ['Administrator', 'مسؤول'],
+  普通用户: ['Regular user', 'مستخدم عادي'],
+  高级用户: ['Advanced user', 'مستخدم متقدم'],
+  游客: ['Guest', 'زائر'],
   工作台: ['Workbench', 'مساحة العمل'],
   搜索菜单: ['Search menu', 'بحث في القائمة'],
   '搜索菜单 (Ctrl+K)': ['Search menu (Ctrl+K)', 'بحث في القائمة (Ctrl+K)'],
@@ -102,8 +106,10 @@ const DICT: Record<string, [string, string?]> = {
   上一页: ['Previous', 'السابق'],
   下一页: ['Next', 'التالي'],
   合计: ['Total', 'المجموع'],
-  请选择: ['Select', 'اختر'],
-  请输入: ['Enter', 'أدخل'],
+  请选择: ['Select ', 'اختر'],
+  请输入: ['Enter ', 'أدخل'],
+  内存: ['Memory', 'الذاكرة'],
+  '内存 {0}%': ['Memory {0}%', 'الذاكرة {0}%'],
   全部: ['All', 'الكل'],
   是: ['Yes', 'نعم'],
   否: ['No', 'لا'],
@@ -538,7 +544,11 @@ const DICT: Record<string, [string, string?]> = {
   '新密码不少于{0}位': ['The new password must be at least {0} characters'],
   '新窗口': ['New window'],
   '新账号': ['New account'],
-  '早上好': ['Good morning'],
+  '早上好，{0}': ['Good morning, {0}'],
+  '中午好，{0}': ['Good afternoon, {0}'],
+  '下午好，{0}': ['Good afternoon, {0}'],
+  '晚上好，{0}': ['Good evening, {0}'],
+  '夜深了，{0}': ['Working late, {0}'],
   '时': ['h'],
   '昵称': ['Nickname'],
   '晚上好': ['Good evening'],
@@ -697,6 +707,7 @@ const DICT: Record<string, [string, string?]> = {
   '🩺 系统诊断': ['🩺 System diagnosis'],
   '（中断）': [' (interrupted)'],
   '（点击恢复）': [' (click to restore)'],
+  'NewLife Cube · Svelte SPA 皮肤': ['NewLife Cube · Svelte SPA skin'],
 };
 
 /** 支持 RTL 的语言前缀 */

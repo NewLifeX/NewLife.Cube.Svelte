@@ -65,7 +65,7 @@
     <span class="hidden text-left sm:block">
       <span class="block max-w-32 truncate text-sm font-medium leading-4">{$displayName}</span>
       {#if roleName}
-        <span class="block max-w-32 truncate text-[11px] leading-4" style="color: var(--text-secondary)">{roleName}</span>
+        <span class="block max-w-32 truncate text-[11px] leading-4" style="color: var(--text-secondary)">{$t(roleName)}</span>
       {/if}
     </span>
     <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
@@ -84,7 +84,7 @@
         </span>
         <div class="min-w-0">
           <p class="truncate text-sm font-semibold">{$displayName}</p>
-          <p class="truncate text-xs" style="color: var(--text-secondary)">{roleName || $user?.name || ''}</p>
+          <p class="truncate text-xs" style="color: var(--text-secondary)">{roleName ? $t(roleName) : $user?.name || ''}</p>
           {#if currentTenant}
             <p class="mt-0.5 truncate text-[11px]" style="color: var(--primary)">{$t('租户')}：{currentTenant}</p>
           {/if}

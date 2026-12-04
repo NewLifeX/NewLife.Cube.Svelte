@@ -229,8 +229,8 @@ test('《皮肤功能清单》§6.4 手工冒烟全链路', async ({ page }) => 
     await page.waitForURL(/\/login/);
     await expect(page.getByPlaceholder('请输入用户名')).toBeVisible();
 
-    await page.goto('/Admin/User');
-    await page.waitForURL(/\/login/);
+    await page.goto('/Admin/User').catch(() => undefined);
+    await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
     await expect(page.getByPlaceholder('请输入密码')).toBeVisible();
   });
 });

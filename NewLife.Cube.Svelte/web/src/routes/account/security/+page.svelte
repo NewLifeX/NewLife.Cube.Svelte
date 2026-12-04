@@ -236,7 +236,7 @@
     {:else}
       <dl class="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div class="flex items-center gap-2 text-sm"><dt class="w-20" style="color: var(--text-secondary)">{$t('用户名')}</dt><dd>{profile?.name || '-'}</dd></div>
-        <div class="flex items-center gap-2 text-sm"><dt class="w-20" style="color: var(--text-secondary)">{$t('角色')}</dt><dd>{profile?.roleName || '-'}</dd></div>
+        <div class="flex items-center gap-2 text-sm"><dt class="w-20" style="color: var(--text-secondary)">{$t('角色')}</dt><dd>{profile?.roleName ? $t(profile.roleName) : '-'}</dd></div>
         <div class="flex items-center gap-2 text-sm">
           <dt class="w-20" style="color: var(--text-secondary)">{$t('邮箱')}</dt>
           <dd>{profile?.mail || $t('未绑定')}</dd>

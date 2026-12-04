@@ -166,6 +166,8 @@ test.describe('搜索区控件', () => {
       await pickOptionByText(selects.nth(0), '北京');
       await pickOptionByText(selects.nth(1), '市辖区');
       await pickOptionByText(selects.nth(2), '东城');
+      // 关键字限定到本次创建的两条，避免库里其它同地区用户让计数断言变成不确定
+      await searchField(page, '关键字').locator('input').fill(prefix);
       await submitSearch(page);
       await expect(tableRows(page).filter({ hasText: `${prefix}-bj` })).toHaveCount(1);
       await expect(tableRows(page).filter({ hasText: `${prefix}-sh` })).toHaveCount(0);

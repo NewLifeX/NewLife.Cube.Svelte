@@ -59,7 +59,14 @@ export const themeMode = writable<ThemeMode>(normalizeTheme(readStorage(THEME_KE
 export const layoutMode = writable<LayoutMode>(normalizeLayout(readStorage(LAYOUT_KEY)));
 export const siteConfig = writable<SiteConfig | null>(null);
 
-export const siteTitle = derived([siteConfig, t], ([$c, $t]) => $c?.name || $t('魔方管理平台'));
+export const siteTitle = derived(
+  [siteConfig, t],
+  ([$c, $t]) => {
+    const full = $c?.name || $t('魔方管理平台');
+    // 侧栏与标题只显示产品名，皮肤标识留在登录页，避免窄侧栏截断
+    return full.replace(/（[^）]*）|\([^)]*\)/g, '').trim() || full;
+  },
+);
 
 /** 当前是否深色（themeMode + 系统偏好） */
 export const darkMode = derived(themeMode, ($mode) => resolveDark($mode));

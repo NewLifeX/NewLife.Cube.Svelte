@@ -159,7 +159,23 @@
   }
 
   $: view = raw ? buildWorkbenchView(raw) : null;
-  $: chart = buildMonitorChart(monitorPoints, 320, 120);
+  $: chart = buildMonitorChart(monitorPoints, 320, 160);
+  $: chartDots = {
+    cpu: chart.cpuPoints
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((item) => {
+        const [x, y] = item.split(',').map(Number);
+        return { x, y };
+      }),
+    mem: chart.memPoints
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((item) => {
+        const [x, y] = item.split(',').map(Number);
+        return { x, y };
+      }),
+  };
   $: latestMonitor = monitorPoints[monitorPoints.length - 1] ?? null;
   $: greeting = greetingOf(new Date().getHours());
   $: today = new Date().toLocaleDateString(undefined, {
@@ -170,11 +186,11 @@
   });
 
   function greetingOf(hour: number): string {
-    if (hour < 6) return $t('夜深了');
-    if (hour < 12) return $t('早上好');
-    if (hour < 14) return $t('中午好');
-    if (hour < 18) return $t('下午好');
-    return $t('晚上好');
+    if (hour < 6) return '夜深了';
+    if (hour < 12) return '早上好';
+    if (hour < 14) return '中午好';
+    if (hour < 18) return '下午好';
+    return '晚上好';
   }
 
   function applyLayout(widgets: WorkbenchWidgetView[]) {
@@ -325,9 +341,9 @@
 {:else}
   <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
     <div class="min-w-0">
-      <h2 class="text-2xl font-bold">{greeting}，{view?.displayName || $displayName || '-'}</h2>
+      <h2 class="text-2xl font-bold">{$t(`${greeting}，{0}`, view?.displayName || $displayName || '-')}</h2>
       <p class="mt-1 text-sm" style="color: var(--text-secondary)">
-        {today}{view?.roleText ? ` · ${view.roleText}` : ''}
+        {today}{view?.roleText ? ` · ${$t(view.roleText)}` : ''}
       </p>
     </div>
     <div class="flex shrink-0 gap-2">
@@ -410,9 +426,15 @@
 
           {#if widget.kind === 'monitor'}
             {#if monitorPoints.length > 1}
-              <svg viewBox="0 0 {chart.width} {chart.height}" class="h-32 w-full" preserveAspectRatio="none">
-                <polyline points={chart.cpuPoints} fill="none" stroke="#4f46e5" stroke-width="2" />
-                <polyline points={chart.memPoints} fill="none" stroke="#059669" stroke-width="2" />
+              <svg viewBox="0 0 {chart.width} {chart.height}" class="h-40 w-full" preserveAspectRatio="none">
+                <polyline points={chart.cpuPoints} fill="none" stroke="#4f46e5" stroke-width="2" vector-effect="non-scaling-stroke" />
+                <polyline points={chart.memPoints} fill="none" stroke="#059669" stroke-width="2" vector-effect="non-scaling-stroke" />
+                {#each chartDots.cpu as dot, index (index)}
+                  <line x1={dot.x} y1={dot.y} x2={dot.x} y2={dot.y} stroke="#4f46e5" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke" />
+                {/each}
+                {#each chartDots.mem as dot, index (index)}
+                  <line x1={dot.x} y1={dot.y} x2={dot.x} y2={dot.y} stroke="#059669" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke" />
+                {/each}
               </svg>
             {:else}
               <div class="monitor-placeholder">{$t('图表加载中…')}</div>

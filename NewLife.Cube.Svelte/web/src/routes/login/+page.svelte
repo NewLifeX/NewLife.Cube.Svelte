@@ -359,7 +359,7 @@
       {/if}
       <div>
         <p class="text-base font-semibold leading-tight">{site?.name || $siteTitle}</p>
-        <p class="text-xs text-white/70">NewLife Cube · Svelte SPA 皮肤</p>
+        <p class="text-xs text-white/70">{$t('NewLife Cube · Svelte SPA 皮肤')}</p>
       </div>
     </div>
     <h2 class="login-brand-title">{$t('一套账号，管理所有业务')}</h2>
