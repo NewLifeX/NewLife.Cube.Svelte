@@ -341,7 +341,7 @@
 
   function oauthLogin(name: string) {
     const target = window.location.origin + redirectTarget;
-    window.location.href = `/Sso/Login/${encodeURIComponent(name)}?r=${encodeURIComponent(target)}`;
+    window.location.href = `/Sso/Login/${encodeURIComponent(name)}?source=front-end&redirect_uri=${encodeURIComponent(target)}`;
   }
 </script>
 

@@ -7,6 +7,7 @@
     closeOtherTabs,
     closeTab,
     createTab,
+    extractTokenFromHash,
     openTab,
     shouldAutoCollapseSidebar,
     type MenuItem,
@@ -191,6 +192,14 @@
 
   onMount(async () => {
     applyLanguage(loadLanguage() || 'zh-CN');
+
+    // SSO 回跳：先从 #token= 写入令牌再判断登录态，否则会被守卫重定向到登录页
+    const hashToken = extractTokenFromHash();
+    if (hashToken) {
+      getApi().tokenManager.setToken(hashToken);
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+
     try {
       const siteRes = await getApi().site.getSite();
       if (siteRes?.data) {
