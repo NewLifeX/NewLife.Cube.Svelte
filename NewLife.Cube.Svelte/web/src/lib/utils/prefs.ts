@@ -11,6 +11,8 @@ export interface ColumnPrefs {
   hidden: string[];
   /** 列顺序（字段名） */
   order: string[];
+  /** 固定列（字段名 → left/right）；未设置的列不固定 */
+  fixed?: Record<string, 'left' | 'right'>;
 }
 
 const STORAGE_PREFIX = 'cube-svelte.columns.';
@@ -31,9 +33,16 @@ export function loadColumnPrefs(path: string): ColumnPrefs {
     const raw = store.getItem(STORAGE_PREFIX + path);
     if (!raw) return { hidden: [], order: [] };
     const parsed = JSON.parse(raw) as Partial<ColumnPrefs>;
+    const fixed: Record<string, 'left' | 'right'> = {};
+    if (parsed.fixed && typeof parsed.fixed === 'object') {
+      for (const [name, value] of Object.entries(parsed.fixed)) {
+        if (value === 'left' || value === 'right') fixed[name] = value;
+      }
+    }
     return {
       hidden: Array.isArray(parsed.hidden) ? parsed.hidden.map(String) : [],
       order: Array.isArray(parsed.order) ? parsed.order.map(String) : [],
+      ...(Object.keys(fixed).length ? { fixed } : {}),
     };
   } catch {
     return { hidden: [], order: [] };
@@ -74,10 +83,15 @@ export function applyColumnPrefs(fields: DataField[], prefs: ColumnPrefs): DataF
   const lower = (text: string) => text.toLowerCase();
   const hidden = new Set((prefs.hidden ?? []).map(lower));
 
-  let result: DataField[] = fields.map((field) => ({
-    ...field,
-    visible: field.visible === false ? false : !hidden.has(lower(field.name)),
-  }));
+  let result: DataField[] = fields.map((field) => {
+    const fixedEntry = Object.entries(prefs.fixed ?? {}).find(([name]) => name.toLowerCase() === lower(field.name));
+    const fixed = fixedEntry?.[1] ?? field.fixed;
+    return {
+      ...field,
+      ...(fixed ? { fixed } : {}),
+      visible: field.visible === false ? false : !hidden.has(lower(field.name)),
+    };
+  });
 
   if (prefs.order?.length) {
     const byName = new Map(result.map((field) => [lower(field.name), field]));
@@ -99,9 +113,14 @@ export function applyColumnPrefs(fields: DataField[], prefs: ColumnPrefs): DataF
 /** 由字段列表与隐藏集合构建偏好 */
 export function buildColumnPrefs(fields: DataField[], hiddenNames: string[]): ColumnPrefs {
   const hidden = new Set(hiddenNames.map((name) => name.toLowerCase()));
+  const fixed: Record<string, 'left' | 'right'> = {};
+  for (const field of fields) {
+    if (field.fixed === 'left' || field.fixed === 'right') fixed[field.name] = field.fixed;
+  }
   return {
     hidden: fields.filter((field) => hidden.has(field.name.toLowerCase())).map((field) => field.name),
     order: fields.map((field) => field.name),
+    ...(Object.keys(fixed).length ? { fixed } : {}),
   };
 }
 

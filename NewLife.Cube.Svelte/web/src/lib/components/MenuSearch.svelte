@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { MenuItem } from '@newlifex/cube';
-  import { leafMenus, menuHref } from '$lib/utils/menu';
+  import { leafMenus, menuHref } from '#lib/utils/menu.ts';
+  import { t } from '#lib/utils/i18n.ts';
 
   interface Props {
     menus: MenuItem[];
@@ -16,10 +17,15 @@
   let inputEl: HTMLInputElement | null = $state(null);
 
   const allLeaves = $derived(leafMenus(menus));
+  const rootNames = $derived(new Set(menus.map((item) => item.name)));
   const results = $derived.by(() => {
-    const text = keyword.trim().toLowerCase();
-    if (!text) return allLeaves.slice(0, 20);
-    return allLeaves
+    let text = keyword.trim().toLowerCase();
+    // `~` 只看一级菜单
+    const rootsOnly = text.startsWith('~');
+    if (rootsOnly) text = text.slice(1).trim();
+    const source = rootsOnly ? menus : allLeaves;
+    if (!text) return source.slice(0, 20);
+    return source
       .filter((item) =>
         [item.name, item.displayName, item.pinYin, item.initials]
           .filter(Boolean)
@@ -67,8 +73,8 @@
 </script>
 
 {#if open}
-  <div class="fixed inset-0 z-[3500] flex items-start justify-center bg-black/40 pt-[12vh]" role="dialog" aria-modal="true" aria-label="菜单搜索">
-    <button type="button" class="absolute inset-0" aria-label="关闭" onclick={() => { open = false; onClose(); }}></button>
+  <div class="fixed inset-0 z-[3500] flex items-start justify-center bg-black/40 pt-[12vh]" role="dialog" aria-modal="true" aria-label={$t('搜索菜单')}>
+    <button type="button" class="absolute inset-0" aria-label={$t('关闭')} onclick={() => { open = false; onClose(); }}></button>
     <div class="relative w-full max-w-xl overflow-hidden rounded-lg border shadow-2xl" style="background: var(--bg); border-color: var(--border)">
       <div class="flex items-center gap-2 border-b px-3 py-2" style="border-color: var(--border)">
         <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" /></svg>
@@ -76,7 +82,7 @@
           bind:this={inputEl}
           class="flex-1 bg-transparent text-sm outline-none"
           bind:value={keyword}
-          placeholder="搜索菜单（支持拼音/首字母）"
+          placeholder={$t('搜索菜单')}
           onkeydown={onKeydown}
           data-testid="menu-search-input"
         />
@@ -84,9 +90,9 @@
       </div>
       <ul class="max-h-[50vh] overflow-y-auto py-1" data-testid="menu-search-results">
         {#if results.length === 0}
-          <li class="px-4 py-6 text-center text-sm" style="color: var(--text-secondary)">未找到匹配菜单</li>
+          <li class="px-4 py-6 text-center text-sm" style="color: var(--text-secondary)">{$t('未找到匹配菜单')}</li>
         {:else}
-          {#each results as item, index}
+          {#each results as item, index (item.id)}
             <li>
               <button
                 type="button"
@@ -96,7 +102,15 @@
                 onclick={() => choose(item)}
                 data-menu-url={menuHref(item.url)}
               >
-                <span class="flex-1">{item.displayName || item.name}</span>
+                <span class="flex-1">
+                  {item.displayName || item.name}
+                  {#if rootNames.has(item.name) && item.children?.length}
+                    <span class="ml-1 text-[10px]" style="color: var(--text-secondary)">{$t('全部')}</span>
+                  {/if}
+                </span>
+                {#if item.newWindow}
+                  <span class="text-[10px]" style="color: var(--text-secondary)">↗</span>
+                {/if}
                 <span class="text-xs" style="color: var(--text-secondary)">{menuHref(item.url)}</span>
               </button>
             </li>
@@ -104,8 +118,8 @@
         {/if}
       </ul>
       <div class="flex justify-between border-t px-3 py-1.5 text-xs" style="border-color: var(--border); color: var(--text-secondary)">
-        <span>↑↓ 选择 · Enter 打开</span>
-        <span>Ctrl + K 打开</span>
+        <span>{$t('↑↓ 选择 · Enter 打开')} · ~ {$t('全部')}</span>
+        <span>{$t('Ctrl + K 打开')}</span>
       </div>
     </div>
   </div>

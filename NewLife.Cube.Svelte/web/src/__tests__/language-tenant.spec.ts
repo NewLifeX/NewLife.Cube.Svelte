@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { languageHeaders, loadLanguage, saveLanguage } from '$lib/utils/language';
-import { loadTenant, saveTenant, tenantHeaders } from '$lib/utils/tenant';
+import { languageHeaders, loadLanguage, saveLanguage } from '#lib/utils/language.ts';
+import { loadTenant, saveTenant, tenantHeaders } from '#lib/utils/tenant.ts';
 
 function createStorage() {
   const map = new Map<string, string>();

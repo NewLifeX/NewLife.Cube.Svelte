@@ -7,7 +7,7 @@ import {
   parseSseChunk,
   resetAiSessionId,
   serializeAiResult,
-} from '$lib/utils/aiChat';
+} from '#lib/utils/aiChat.ts';
 
 function createStorage() {
   const map = new Map<string, string>();

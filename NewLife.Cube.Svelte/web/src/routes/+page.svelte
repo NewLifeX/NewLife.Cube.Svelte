@@ -16,12 +16,33 @@
     type WorkbenchData,
     type WorkbenchWidgetView,
   } from '@newlifex/cube';
-  import { getApi } from '$lib/api';
-  import { siteTitle } from '$lib/stores/app';
-  import { displayName } from '$lib/stores/user';
+  import { getApi } from '#lib/api.ts';
+  import { siteConfig, siteTitle } from '#lib/stores/app.ts';
+  import { displayName, user } from '#lib/stores/user.ts';
+  import { toast } from '#lib/stores/toast.ts';
+  import { renderAiMarkdown } from '#lib/utils/aiMarkdown.ts';
+  import { t } from '#lib/utils/i18n.ts';
+  import Icon from '#lib/components/Icon.svelte';
 
   /** 个人信息卡行标签，顺序与共享视图模型一致 */
-  const profileLabels = ['登录次数', '最后登录', '登录地址', '注册时间'];
+  const profileLabels = [$t('登录次数'), $t('最后登录'), $t('登录地址'), $t('注册时间')];
+
+  /** 快捷入口图标：按目标路径猜语义图标，未知路径回退链接图标 */
+  function quickIcon(url?: string): string {
+    const text = (url ?? '').toLowerCase();
+    if (text.includes('user')) return 'users';
+    if (text.includes('role') || text.includes('permission')) return 'shield';
+    if (text.includes('notify') || text.includes('message')) return 'bell';
+    if (text.includes('file') || text.includes('upload')) return 'file';
+    if (text.includes('lov') || text.includes('tag')) return 'book';
+    if (text.includes('menu')) return 'tree';
+    if (text.includes('audit') || text.includes('log')) return 'clock';
+    if (text.includes('depart') || text.includes('dept') || text.includes('organ')) return 'users';
+    if (text.includes('setting') || text.includes('config')) return 'setting';
+    if (text.includes('database') || text.includes('db') || text.includes('xcode')) return 'database';
+    if (text.includes('school') || text.includes('student')) return 'book';
+    return 'link';
+  }
 
   /** KPI 语义色 → 色值 */
   const KPI_COLORS: Record<string, string> = {
@@ -57,6 +78,86 @@
   let timer: ReturnType<typeof setInterval> | null = null;
   let polling = false;
 
+  // --- AI 诊断 ---
+  let diagnoseOpen = false;
+  let diagnosing = false;
+  let diagnoseText = '';
+  let diagnoseError = '';
+  let diagnoseAbort: AbortController | null = null;
+
+  $: aiEnabled = $siteConfig?.features?.ai?.enabled === true && !!$user?.isSystemAdmin;
+
+  async function runDiagnose() {
+    if (diagnosing) return;
+    diagnoseOpen = true;
+    diagnosing = true;
+    diagnoseText = '';
+    diagnoseError = '';
+    const controller = new AbortController();
+    diagnoseAbort = controller;
+    try {
+      const token = getApi().tokenManager.getToken();
+      const response = await fetch('/api/Admin/Index/AiDiagnose', {
+        method: 'GET',
+        credentials: 'include',
+        headers: token ? { Authorization: token } : {},
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error($t('诊断请求失败（HTTP {0}）', response.status));
+      if ((response.headers.get('content-type') ?? '').includes('application/json')) {
+        const body = (await response.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message || $t('诊断接口未返回流'));
+      }
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error($t('浏览器不支持流式响应'));
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let done = false;
+      while (!done) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() ?? '';
+        for (const block of blocks) {
+          const dataLine = block
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim())
+            .join('');
+          if (!dataLine) continue;
+          try {
+            const event = JSON.parse(dataLine) as { type?: string; content?: string };
+            if (event.type === 'text' && event.content) diagnoseText += event.content;
+            if (event.type === 'done') done = true;
+          } catch {
+            /* 忽略非 JSON 心跳 */
+          }
+        }
+      }
+    } catch (error) {
+      if ((error as Error)?.name === 'AbortError') diagnoseError = $t('已停止');
+      else diagnoseError = error instanceof Error ? error.message : $t('诊断失败');
+    } finally {
+      diagnosing = false;
+      diagnoseAbort = null;
+    }
+  }
+
+  function stopDiagnose() {
+    diagnoseAbort?.abort();
+  }
+
+  async function copyDiagnose() {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(diagnoseText);
+      toast.success($t('已复制诊断报告'));
+    } catch {
+      toast.error($t('复制失败'));
+    }
+  }
+
   $: view = raw ? buildWorkbenchView(raw) : null;
   $: chart = buildMonitorChart(monitorPoints, 320, 120);
   $: latestMonitor = monitorPoints[monitorPoints.length - 1] ?? null;
@@ -69,11 +170,11 @@
   });
 
   function greetingOf(hour: number): string {
-    if (hour < 6) return '夜深了';
-    if (hour < 12) return '早上好';
-    if (hour < 14) return '中午好';
-    if (hour < 18) return '下午好';
-    return '晚上好';
+    if (hour < 6) return $t('夜深了');
+    if (hour < 12) return $t('早上好');
+    if (hour < 14) return $t('中午好');
+    if (hour < 18) return $t('下午好');
+    return $t('晚上好');
   }
 
   function applyLayout(widgets: WorkbenchWidgetView[]) {
@@ -84,7 +185,7 @@
 
   function startLayoutEdit() {
     layoutEditing = true;
-    layoutTip = '拖动卡片调整顺序，点击隐藏按钮可隐藏卡片';
+    layoutTip = $t('拖动卡片调整顺序，点击隐藏按钮可隐藏卡片');
   }
 
   function cancelLayoutEdit() {
@@ -121,9 +222,9 @@
       const map = buildWidgetLayout(visibleWidgets, hiddenWidgets);
       if (await layoutLoader.save(map)) {
         layout = map;
-        layoutTip = '布局已保存';
+        layoutTip = $t('布局已保存');
       } else {
-        layoutTip = '布局保存失败';
+        layoutTip = $t('布局保存失败');
       }
     } finally {
       savingLayout = false;
@@ -135,10 +236,10 @@
     try {
       if (await layoutLoader.reset()) {
         layout = {};
-        layoutTip = '布局已重置';
+        layoutTip = $t('布局已重置');
         if (view) applyLayout(view.widgets);
       } else {
-        layoutTip = '布局重置失败';
+        layoutTip = $t('布局重置失败');
       }
     } finally {
       savingLayout = false;
@@ -154,11 +255,14 @@
         raw = result.data;
         if (!layoutEditing) {
           layout = await layoutLoader.load();
-          applyLayout(buildWorkbenchView(result.data).widgets);
+          // 后端按布局把隐藏卡片放进 hiddenWidgets；合并后再按布局标记为可恢复，否则保存后无法恢复
+          const data = result.data as WorkbenchData & { hiddenWidgets?: WorkbenchData['widgets'] };
+          const widgets = [...(data.widgets ?? []), ...(data.hiddenWidgets ?? [])];
+          applyLayout(buildWorkbenchView({ ...data, widgets }).widgets);
         }
         syncPolling();
       } else {
-        error = result.error || '工作台加载失败';
+        error = result.error || $t('工作台加载失败');
       }
     } catch (ex) {
       error = ex instanceof Error ? ex.message : String(ex);
@@ -201,19 +305,22 @@
     return stopPolling;
   });
 
-  onDestroy(stopPolling);
+  onDestroy(() => {
+    stopPolling();
+    diagnoseAbort?.abort();
+  });
 </script>
 
 <svelte:head>
-  <title>首页 - {$siteTitle}</title>
+  <title>{$t('首页')} - {$siteTitle}</title>
 </svelte:head>
 
 {#if loading && !view}
-  <div class="py-16 text-center text-sm" style="color: var(--text-secondary)">正在加载工作台…</div>
+  <div class="py-16 text-center text-sm" style="color: var(--text-secondary)">{$t('正在加载工作台…')}</div>
 {:else if error && !view}
   <div class="card p-6">
-    <p class="text-sm font-medium" style="color: #dc2626">工作台加载失败：{error}</p>
-    <button class="mt-3 rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" onclick={load}>重试</button>
+    <p class="text-sm font-medium" style="color: #dc2626">{$t('工作台加载失败：{0}', error)}</p>
+    <button class="mt-3 rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" onclick={load}>{$t('重试')}</button>
   </div>
 {:else}
   <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -225,15 +332,20 @@
     </div>
     <div class="flex shrink-0 gap-2">
       {#if layoutEditing}
-        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={savingLayout} onclick={saveLayoutChanges}>保存</button>
-        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={savingLayout} onclick={resetLayoutChanges}>重置</button>
-        <button class="whitespace-nowrap rounded px-3 py-1.5 text-sm" onclick={cancelLayoutEdit}>完成</button>
+        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={savingLayout} onclick={saveLayoutChanges}>{$t('保存')}</button>
+        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={savingLayout} onclick={resetLayoutChanges}>{$t('重置')}</button>
+        <button class="whitespace-nowrap rounded px-3 py-1.5 text-sm" onclick={cancelLayoutEdit}>{$t('完成')}</button>
       {:else}
-        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" onclick={startLayoutEdit}>编辑布局</button>
+        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" onclick={startLayoutEdit}>{$t('编辑布局')}</button>
       {/if}
       <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" disabled={loading} onclick={load}>
-        刷新
+        {$t('刷新')}
       </button>
+      {#if aiEnabled}
+        <button class="whitespace-nowrap rounded border px-3 py-1.5 text-sm" style="border-color: var(--primary); color: var(--primary)" onclick={runDiagnose} data-testid="ai-diagnose">
+          {$t('AI诊断')}
+        </button>
+      {/if}
     </div>
   </div>
 
@@ -243,11 +355,11 @@
 
   {#if layoutEditing && hiddenWidgets.length}
     <div class="mb-4">
-      <p class="mb-2 text-sm" style="color: var(--text-secondary)">已隐藏的卡片</p>
+      <p class="mb-2 text-sm" style="color: var(--text-secondary)">{$t('已隐藏的卡片')}</p>
       <div class="flex flex-wrap gap-2">
         {#each hiddenWidgets as widget}
           <button class="rounded-full border px-3 py-1 text-sm" style="border-color: var(--border)" onclick={() => restoreWidget(widget.name)}>
-            {widget.title}（点击恢复）
+            {widget.title}{$t('（点击恢复）')}
           </button>
         {/each}
       </div>
@@ -292,26 +404,26 @@
           <div class="mb-3 flex items-center gap-2">
             <h3 class="text-base font-semibold">{widget.title}</h3>
             {#if layoutEditing}
-              <button class="ml-auto text-sm underline" onclick={() => hideWidget(widget.name)}>隐藏</button>
+              <button class="ml-auto text-sm underline" onclick={() => hideWidget(widget.name)}>{$t('隐藏')}</button>
             {/if}
           </div>
 
           {#if widget.kind === 'monitor'}
-            {#if monitorPoints.length}
+            {#if monitorPoints.length > 1}
               <svg viewBox="0 0 {chart.width} {chart.height}" class="h-32 w-full" preserveAspectRatio="none">
                 <polyline points={chart.cpuPoints} fill="none" stroke="#4f46e5" stroke-width="2" />
                 <polyline points={chart.memPoints} fill="none" stroke="#059669" stroke-width="2" />
               </svg>
-              <div class="flex gap-4 text-xs" style="color: var(--text-secondary)">
-                <span>CPU {latestMonitor?.cpu ?? 0}%</span>
-                <span>内存 {latestMonitor?.memory ?? 0}%</span>
-                {#if latestMonitor?.memUsed != null && latestMonitor?.memTotal}
-                  <span>{latestMonitor.memUsed} / {latestMonitor.memTotal} MB</span>
-                {/if}
-              </div>
             {:else}
-              <p class="text-sm" style="color: var(--text-secondary)">正在采集监控数据…</p>
+              <div class="monitor-placeholder">{$t('图表加载中…')}</div>
             {/if}
+            <div class="flex gap-4 text-xs" style="color: var(--text-secondary)">
+              <span>CPU {latestMonitor?.cpu ?? 0}%</span>
+              <span>{$t('内存 {0}%', latestMonitor?.memory ?? 0)}</span>
+              {#if latestMonitor?.memUsed != null && latestMonitor?.memTotal}
+                <span>{latestMonitor.memUsed} / {latestMonitor.memTotal} MB</span>
+              {/if}
+            </div>
           {:else if widget.kind === 'profile' && widget.profile}
             <div class="mb-3 flex items-center gap-3">
               <div class="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-600 font-semibold text-white">
@@ -321,7 +433,7 @@
                 <p class="font-medium">{widget.profile.displayName}</p>
                 <div class="mt-1 flex flex-wrap gap-1 text-xs">
                   <span class="rounded px-1.5 py-0.5" style="background: var(--bg-secondary)">
-                    {widget.profile.online ? '在线' : '离线'}
+                    {widget.profile.online ? $t('在线') : $t('离线')}
                   </span>
                   {#each widget.profile.roles as role}
                     <span class="rounded px-1.5 py-0.5" style="background: var(--bg-secondary)">{role}</span>
@@ -329,28 +441,31 @@
                 </div>
               </div>
             </div>
-            <dl class="grid grid-cols-2 gap-2 text-sm">
+            <div class="mt-1">
               {#each widget.profile.rows as row, i}
-                <div>
-                  <dt class="text-xs" style="color: var(--text-secondary)">{profileLabels[i] || row.key}</dt>
-                  <dd>{row.text}</dd>
+                <div class="profile-row">
+                  <span class="profile-label">{profileLabels[i] || row.key}</span>
+                  <span class="profile-value">{row.text}</span>
                 </div>
               {/each}
-            </dl>
+            </div>
           {:else if widget.kind === 'quickLinks'}
             {#if widget.links?.length}
-              <div class="flex flex-wrap gap-2">
+              <div class="quick-grid">
                 {#each widget.links as link}
-                  <a class="rounded border px-3 py-1.5 text-sm" style="border-color: var(--border)" href={link.url}>{link.name}</a>
+                  <a class="quick-link" href={link.url}>
+                    <Icon name={quickIcon(link.url)} class="h-4 w-4" />
+                    <span>{link.name}</span>
+                  </a>
                 {/each}
               </div>
             {:else}
-              <p class="text-sm" style="color: var(--text-secondary)">暂无快捷入口</p>
+              <p class="text-sm" style="color: var(--text-secondary)">{$t('暂无数据')}</p>
             {/if}
           {:else if widget.kind === 'loginLog'}
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <section>
-                <p class="mb-1 text-xs" style="color: var(--text-secondary)">最近登录</p>
+                <p class="mb-1 text-xs" style="color: var(--text-secondary)">{$t('最近登录')}</p>
                 {#if widget.logins?.length}
                   <ul>
                     {#each widget.logins as item, i}
@@ -361,11 +476,11 @@
                     {/each}
                   </ul>
                 {:else}
-                  <p class="text-sm" style="color: var(--text-secondary)">暂无登录记录</p>
+                  <p class="text-sm" style="color: var(--text-secondary)">{$t('暂无数据')}</p>
                 {/if}
               </section>
               <section>
-                <p class="mb-1 text-xs" style="color: var(--text-secondary)">在线用户</p>
+                <p class="mb-1 text-xs" style="color: var(--text-secondary)">{$t('在线用户')}</p>
                 {#if widget.onlines?.length}
                   <ul>
                     {#each widget.onlines as item, i}
@@ -376,7 +491,7 @@
                     {/each}
                   </ul>
                 {:else}
-                  <p class="text-sm" style="color: var(--text-secondary)">暂无在线用户</p>
+                  <p class="text-sm" style="color: var(--text-secondary)">{$t('暂无数据')}</p>
                 {/if}
               </section>
             </div>
@@ -398,7 +513,7 @@
           {:else if widget.kind === 'text'}
             <p class="text-sm">{widget.text}</p>
           {:else}
-            <p class="text-sm" style="color: var(--text-secondary)">暂无数据</p>
+            <p class="text-sm" style="color: var(--text-secondary)">{$t('暂无数据')}</p>
           {/if}
         </div>
       {/each}
@@ -406,7 +521,114 @@
   {/if}
 
   {#if view && !view.hasContent}
-    <p class="py-16 text-center text-sm" style="color: var(--text-secondary)">暂无工作台数据</p>
+    <p class="py-16 text-center text-sm" style="color: var(--text-secondary)">{$t('暂无数据')}</p>
   {/if}
 {/if}
+
+<!-- AI 系统诊断 -->
+{#if diagnoseOpen}
+  <div class="fixed inset-0 z-[70] flex items-center justify-center bg-black/50" role="dialog" aria-modal="true">
+    <div class="card m-4 flex max-h-[86vh] w-full max-w-2xl flex-col">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <h3 class="text-lg font-bold">{$t('AI系统诊断')}</h3>
+        <span class="text-[11px]" style="color: var(--text-secondary)">{$t('诊断中')}：{diagnosing ? $t('是') : $t('否')}</span>
+      </div>
+      {#if diagnoseError}
+        <div class="mb-2 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-600">{diagnoseError}</div>
+      {/if}
+      <div class="min-h-40 flex-1 overflow-auto rounded border p-3 text-sm" style="border-color: var(--border); background: var(--bg-secondary)">
+        {#if diagnoseText}
+          <div class="markdown-body">{@html renderAiMarkdown(diagnoseText)}</div>
+        {:else if diagnosing}
+          <p style="color: var(--text-secondary)">{$t('正在加载…')}</p>
+        {:else}
+          <p style="color: var(--text-secondary)">{$t('暂无诊断内容')}</p>
+        {/if}
+      </div>
+      <div class="mt-3 flex justify-end gap-2">
+        {#if diagnosing}
+          <button type="button" class="btn btn-outline" onclick={stopDiagnose}>{$t('停止')}</button>
+        {:else}
+          <button type="button" class="btn btn-outline" disabled={!diagnoseText} onclick={copyDiagnose}>{$t('复制')}</button>
+          <button type="button" class="btn btn-primary" onclick={runDiagnose}>{$t('开始诊断')}</button>
+        {/if}
+        <button type="button" class="btn btn-outline" onclick={() => (diagnoseOpen = false)}>{$t('关闭')}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .quick-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .quick-link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    text-decoration: none;
+    transition: border-color 0.18s, color 0.18s, background-color 0.18s;
+  }
+  .quick-link:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--primary-weak);
+  }
+  .profile-row {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 3px 0;
+    font-size: 13px;
+  }
+  .profile-label {
+    flex: 0 0 72px;
+    color: var(--text-secondary);
+  }
+  .profile-value {
+    flex: 1 1 auto;
+    min-width: 0;
+    word-break: break-all;
+  }
+  .monitor-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 128px;
+    color: var(--text-3);
+    font-size: 12px;
+    background: repeating-linear-gradient(0deg, transparent, transparent 27px, var(--border) 28px);
+  }
+  .markdown-body :global(pre) {
+    background: var(--bg);
+    border-radius: 6px;
+    padding: 8px;
+    overflow-x: auto;
+    font-size: 12px;
+  }
+  .markdown-body :global(code) {
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .markdown-body :global(h1),
+  .markdown-body :global(h2),
+  .markdown-body :global(h3) {
+    font-weight: 600;
+    margin: 8px 0 4px;
+  }
+  .markdown-body :global(p) {
+    margin: 4px 0;
+  }
+  .markdown-body :global(ul) {
+    list-style: disc;
+    padding-inline-start: 20px;
+  }
+</style>
 

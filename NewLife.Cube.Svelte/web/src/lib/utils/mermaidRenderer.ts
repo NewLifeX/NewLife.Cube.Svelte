@@ -6,6 +6,8 @@
  * - 首次遇到图表才从 CDN 加载 mermaid 并初始化一次（不打包大体积图表库）
  * - parse 校验 + render 渲染 SVG，失败回退源码展示
  */
+import { sanitizeHtml } from '#lib/utils/sanitize.ts';
+import { tx } from './i18n.ts';
 
 /** 修复 HTML 实体 `&amp;` */
 function fixAmpersandEntities(code: string): string {
@@ -237,7 +239,7 @@ export function getMermaid(url: string): Promise<MermaidApi> {
         const loaded = (window as unknown as { mermaid?: MermaidApi }).mermaid;
         if (!loaded) throw new Error('mermaid did not expose a global variable');
         if (!mermaidInit) {
-          loaded.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+          loaded.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict' });
           mermaidInit = true;
         }
         resolve(loaded);
@@ -298,7 +300,7 @@ function renderMermaidBlock(codeEl: HTMLElement, mermaid: MermaidApi): void {
   const raw = (codeEl.textContent || '').replace(/\n+$/, '');
   const holder = document.createElement('div');
   holder.className = 'ai-mermaid';
-  holder.textContent = '正在渲染图表...';
+  holder.textContent = tx('正在渲染图表...');
   pre.parentNode?.replaceChild(holder, pre);
 
   resolveRenderableMermaidCode(mermaid, sanitizeMermaidCode(raw)).then((renderable) => {
@@ -315,7 +317,7 @@ function renderMermaidBlock(codeEl: HTMLElement, mermaid: MermaidApi): void {
           restoreMermaidSource(holder, raw);
           return;
         }
-        holder.innerHTML = svg;
+        holder.innerHTML = sanitizeHtml(svg);
         const svgEl = holder.querySelector('svg');
         if (svgEl?.getAttribute) {
           const vb = (svgEl.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
@@ -329,7 +331,7 @@ function renderMermaidBlock(codeEl: HTMLElement, mermaid: MermaidApi): void {
         }
         const details = document.createElement('details');
         const summary = document.createElement('summary');
-        summary.textContent = '查看 Mermaid 源码';
+        summary.textContent = tx('查看 Mermaid 源码');
         details.appendChild(summary);
         const source = document.createElement('pre');
         source.textContent = raw;

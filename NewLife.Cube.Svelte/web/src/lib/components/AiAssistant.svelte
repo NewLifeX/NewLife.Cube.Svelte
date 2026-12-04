@@ -8,10 +8,10 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
-  import { siteConfig } from '$lib/stores/app';
-  import { toast } from '$lib/stores/toast';
-  import { getApi } from '$lib/api';
-  import { aiPageContext } from '$lib/utils/aiContext';
+  import { siteConfig } from '#lib/stores/app.ts';
+  import { toast } from '#lib/stores/toast.ts';
+  import { getApi } from '#lib/api.ts';
+  import { aiPageContext } from '#lib/utils/aiContext.ts';
   import {
     encodeAiQuery,
     loadAiSessionId,
@@ -20,12 +20,13 @@
     resetAiSessionId,
     serializeAiResult,
     type AiSseEvent,
-  } from '$lib/utils/aiChat';
-  import { applyAiFillValues } from '$lib/utils/aiFormBridge';
-  import { renderAiMarkdown } from '$lib/utils/aiMarkdown';
-  import { renderMermaidBlocks } from '$lib/utils/mermaidRenderer';
-  import { languageHeaders } from '$lib/utils/language';
-  import { tenantHeaders } from '$lib/utils/tenant';
+  } from '#lib/utils/aiChat.ts';
+  import { applyAiFillValues } from '#lib/utils/aiFormBridge.ts';
+  import { escapeHtml, renderAiMarkdown } from '#lib/utils/aiMarkdown.ts';
+  import { renderMermaidBlocks } from '#lib/utils/mermaidRenderer.ts';
+  import { languageHeaders } from '#lib/utils/language.ts';
+  import { tenantHeaders } from '#lib/utils/tenant.ts';
+  import { t } from '#lib/utils/i18n.ts';
 
   interface Msg {
     id: number;
@@ -63,20 +64,20 @@
     const ctx = $aiPageContext;
     if (ctx.page === 'form') {
       return [
-        { label: '📝 帮我填表', prompt: '帮我填写当前表单' },
-        ...(ctx.mode === 'edit' ? [{ label: '🔍 分析当前记录', prompt: '分析当前记录' }] : []),
-        { label: '🩺 系统诊断', prompt: '检查系统运行状态' },
+        { label: $t('📝 帮我填表'), prompt: $t('帮我填写当前表单') },
+        ...(ctx.mode === 'edit' ? [{ label: $t('🔍 分析当前记录'), prompt: $t('分析当前记录') }] : []),
+        { label: $t('🩺 系统诊断'), prompt: $t('检查系统运行状态') },
       ];
     }
     if (ctx.page === 'detail') {
       return [
-        { label: '🔍 分析当前记录', prompt: '分析当前记录' },
-        { label: '🩺 系统诊断', prompt: '检查系统运行状态' },
+        { label: $t('🔍 分析当前记录'), prompt: $t('分析当前记录') },
+        { label: $t('🩺 系统诊断'), prompt: $t('检查系统运行状态') },
       ];
     }
     return [
-      { label: '📊 分析当前数据', prompt: '分析当前列表数据' },
-      { label: '🩺 系统诊断', prompt: '检查系统运行状态' },
+      { label: $t('📊 分析当前数据'), prompt: $t('分析当前列表数据') },
+      { label: $t('🩺 系统诊断'), prompt: $t('检查系统运行状态') },
     ];
   });
 
@@ -138,7 +139,7 @@
   /** 处理工具事件（tool_call_start / tool_call_done / tool_call_error） */
   function handleTool(status: 'start' | 'done' | 'error', json: AiSseEvent) {
     const id = String(json.toolCallId || '');
-    const name = String(json.name || '工具');
+    const name = String(json.name || $t('工具'));
     const cards = [...toolCards];
     let card = cards.find((item) => item.id === id);
     if (!card) {
@@ -157,7 +158,7 @@
           if (data?.kind === 'fill_form' && data.values) {
             if (applyAiFillValues(data.values)) {
               const names = Object.keys(data.values).join(', ');
-              toast.success(`AI 已预填 ${Object.keys(data.values).length} 个字段：${names}`);
+              toast.success($t('AI 已预填 {0} 个字段：{1}', Object.keys(data.values).length, names));
             }
           }
         } catch {
@@ -248,7 +249,7 @@
       const contentType = resp.headers.get('content-type') || '';
       if (!contentType.includes('text/event-stream')) {
         const body = await resp.text();
-        let message = 'AI 请求失败';
+        let message = $t('AI 请求失败');
         try {
           const data = body ? (JSON.parse(body) as { message?: string }) : null;
           if (data?.message) message = data.message;
@@ -259,7 +260,7 @@
       }
 
       const reader = resp.body?.getReader();
-      if (!reader) throw new Error('AI 响应流不可用');
+      if (!reader) throw new Error($t('AI 响应流不可用'));
 
       const decoder = new TextDecoder();
       let buffer = '';
@@ -284,7 +285,7 @@
           } else if (json.type === 'run_js') {
             handleRunJs(json);
           } else if (json.type === 'error') {
-            assistant.html = `<span style="color:#c62828">⚠️ ${String(json.message || 'AI 调用失败')}</span>`;
+            assistant.html = `<span style="color:#c62828">⚠️ ${escapeHtml(String(json.message || $t('AI 调用失败')))}</span>`;
             messages = [...messages];
             void scrollBottom();
           }
@@ -292,15 +293,15 @@
         }
       }
     } catch (err) {
-      assistant.html = `<span style="color:#c62828">⚠️ ${
-        err instanceof Error ? err.message : '请求失败'
-      }</span><br><small>请确认 AI 服务已启用（系统设置中开启 AISwitch）</small>`;
+      assistant.html = `<span style="color:#c62828">⚠️ ${escapeHtml(
+        err instanceof Error ? err.message : $t('请求失败'),
+      )}</span><br><small>${$t('请确认 AI 服务已启用（系统设置中开启 AISwitch）')}</small>`;
       messages = [...messages];
       void scrollBottom();
     } finally {
       // 标记遗留“正在调用”的工具卡片为中断
       toolCards = toolCards.map((card) =>
-        card.status === 'start' ? { ...card, status: 'error', name: card.name + '（中断）' } : card,
+        card.status === 'start' ? { ...card, status: 'error', name: card.name + $t('（中断）') } : card,
       );
       streaming = false;
       // 流结束后再渲染 Mermaid，避免流式期间逐字重渲染
@@ -325,7 +326,7 @@
 {#if enabled}
   <div class="ai-assistant" class:panel-open={visible} style="--ai-primary: {primaryColor}; --ai-secondary: {secondaryColor};" data-testid="ai-assistant">
     <!-- 悬浮球 -->
-    <button type="button" class="ai-fab" title="AI 助手" aria-label="AI 助手" onclick={() => (visible = !visible)} data-testid="ai-fab">
+    <button type="button" class="ai-fab" title={$t('AI 助手')} aria-label={$t('AI 助手')} onclick={() => (visible = !visible)} data-testid="ai-fab">
       <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
         <g fill="#2ecc71">
           <circle cx="12" cy="7" r="4.6" />
@@ -351,19 +352,19 @@
               </g>
               <circle cx="12" cy="12" r="2.6" fill="rgba(0, 0, 0, 0.25)" />
             </svg>
-            AI 助手
+            {$t('AI 助手')}
           </span>
           <div class="ai-actions">
-            <button type="button" class="ai-header-btn" title={maximized ? '还原' : '最大化'} onclick={toggleMaximize}>{maximized ? '⤡' : '⤢'}</button>
-            <button type="button" class="ai-header-btn" title="清空会话" onclick={clear}>🗑</button>
-            <button type="button" class="ai-header-btn" title="收起" onclick={() => (visible = false)}>✕</button>
+            <button type="button" class="ai-header-btn" title={maximized ? $t('还原') : $t('最大化')} onclick={toggleMaximize}>{maximized ? '⤡' : '⤢'}</button>
+            <button type="button" class="ai-header-btn" title={$t('清空会话')} onclick={clear}>🗑</button>
+            <button type="button" class="ai-header-btn" title={$t('收起')} onclick={() => (visible = false)}>✕</button>
           </div>
         </div>
 
         <div bind:this={msgBox} class="ai-messages">
           {#if messages.length === 0}
             <div class="ai-welcome">
-              <p>我是魔方 AI 助手 👋 可以分析当前数据、填写表单、检查系统状态。试试下面的快捷指令，或直接提问。</p>
+              <p>{$t('我是魔方 AI 助手 👋 可以分析当前数据、填写表单、检查系统状态。试试下面的快捷指令，或直接提问。')}</p>
               <div class="ai-quick">
                 {#each quickActions as item}
                   <button type="button" class="ai-quick-btn" onclick={() => quick(item.prompt)}>{item.label}</button>
@@ -383,25 +384,25 @@
           {#each toolCards as card (card.id)}
             <div class="ai-tool" class:ai-tool-done={card.status === 'done'} class:ai-tool-error={card.status === 'error'}>
               {#if card.status === 'start'}
-                🔧 正在调用 <b>{card.name}</b>...
+                {$t('🔧 正在调用')} <b>{card.name}</b>...
               {:else if card.status === 'done'}
-                ✅ <b>{card.name}</b> 完成
+                ✅ <b>{card.name}</b> {$t('完成')}
               {:else}
-                ❌ <b>{card.name}</b> 失败
+                ❌ <b>{card.name}</b> {$t('失败')}
               {/if}
             </div>
           {/each}
         </div>
 
         <div class="ai-panel-footer">
-          <label class="ai-think" title="深度推理更准确，但耗时更长">
-            <input type="checkbox" bind:checked={think} /> 深度
+          <label class="ai-think" title={$t('深度推理更准确，但耗时更长')}>
+            <input type="checkbox" bind:checked={think} /> {$t('深度')}
           </label>
           <textarea
             class="ai-input"
             rows="1"
             bind:value={input}
-            placeholder={streaming ? 'AI 正在回复...' : '输入问题，Enter 发送'}
+            placeholder={streaming ? $t('AI 正在回复...') : $t('输入问题，Enter 发送')}
             disabled={streaming}
             onkeydown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
@@ -411,7 +412,7 @@
             }}
             data-testid="ai-input"
           ></textarea>
-          <button type="button" class="ai-send" title="发送" disabled={streaming} onclick={send} data-testid="ai-send">
+          <button type="button" class="ai-send" title={$t('发送')} disabled={streaming} onclick={send} data-testid="ai-send">
             {streaming ? '…' : '➤'}
           </button>
         </div>

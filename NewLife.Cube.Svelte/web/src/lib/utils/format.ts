@@ -6,6 +6,7 @@
  */
 import type { DataField } from '@newlifex/cube';
 import { getFieldValue, resolveWidget, splitTimeSpan, timeSpanUnitOfDescription } from '@newlifex/cube';
+import { tx } from './i18n.ts';
 
 /** 字段在数据行中的原始值（优先 valueField，如名称列优先取昵称） */
 export function rawFieldValue(record: Record<string, unknown> | null | undefined, field: DataField): unknown {
@@ -62,14 +63,40 @@ export function formatTimeSpan(field: DataField, value: unknown): string {
   return `${pad(parts.hours)}:${pad(parts.minutes)}:${seconds}`;
 }
 
-/** 数字展示：Decimal 按 scale 补齐小数位，其余转字符串 */
+/** 数字展示：百分比/金额/GMK 按 ItemType 格式化，Decimal 按 scale 补齐小数位，其余转字符串 */
 export function formatNumber(field: DataField, value: unknown): string {
   if (value === null || value === undefined || value === '') return '';
   const n = Number(value);
   if (!Number.isFinite(n)) return String(value);
+  const mapping = resolveWidget(field);
+  const props = (mapping.props ?? {}) as { percent?: boolean; money?: boolean; gmk?: boolean; precision?: number };
+  if (props.percent) {
+    const ratio = Math.abs(n) <= 1 ? n * 100 : n;
+    const digits = props.precision ?? 0;
+    return `${ratio.toFixed(digits)}%`;
+  }
+  if (props.money) {
+    const digits = props.precision ?? 2;
+    return `¥${n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+  }
+  if (props.gmk) return formatGmk(n);
   const type = (field.typeName ?? '').toLowerCase();
   if (type === 'decimal' && field.scale && field.scale > 0) return n.toFixed(field.scale);
+  if (Number.isInteger(n) && Math.abs(n) >= 10000) return n.toLocaleString('en-US');
   return String(n);
+}
+
+/** 容量/数量缩写：1234 → 1.21K */
+export function formatGmk(value: number): string {
+  const units = ['', 'K', 'M', 'G', 'T', 'P'];
+  let n = Math.abs(value);
+  let index = 0;
+  while (n >= 1024 && index < units.length - 1) {
+    n /= 1024;
+    index++;
+  }
+  const sign = value < 0 ? '-' : '';
+  return index === 0 ? `${sign}${Math.round(n)}` : `${sign}${n.toFixed(2).replace(/\.?0+$/, '')}${units[index]}`;
 }
 
 /** 多值拆分：逗号串 / 数组 / JSON 数组 */
@@ -126,7 +153,7 @@ export function formatFieldValue(field: DataField, value: unknown): string {
   if (value === null || value === undefined || value === '') return '';
 
   const widget = resolveWidget(field).widget;
-  if (widget === 'switch') return value === true || value === 'true' || value === 1 || value === '1' ? '是' : '否';
+  if (widget === 'switch') return value === true || value === 'true' || value === 1 || value === '1' ? tx('是') : tx('否');
   if (widget === 'datetime') return formatDateTime(value, true);
   if (widget === 'date') return formatDateTime(value, false);
   if (widget === 'timeSpan') return formatTimeSpan(field, value);
@@ -161,7 +188,8 @@ export function resolveFieldLink(
         return value === undefined || value === null ? '' : String(value);
       })
     : '';
-  const text = rawText || formatFieldValue(field, rawFieldValue(record, field));
+  // 虚拟列没有行值也没有 text 时回退列名，避免整列只剩「-」而失去可点击入口
+  const text = rawText || formatFieldValue(field, rawFieldValue(record, field)) || String(field.displayName ?? '');
   const target = field.target === '_blank' ? '_blank' : '_self';
   return { href, text, target };
 }

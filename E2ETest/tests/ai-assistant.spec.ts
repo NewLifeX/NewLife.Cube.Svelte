@@ -50,7 +50,7 @@ test.describe('AI 助手', () => {
     });
 
     await login(page);
-    await page.goto('/School/Student');
+    await page.goto('/Admin/User');
     await expect(page.getByTestId('data-table')).toBeVisible();
 
     // 打开新增表单，AI 填表目标应接收字段值
@@ -85,7 +85,7 @@ test.describe('AI 助手', () => {
     // run_js 结果回传
     await expect.poll(() => operationBodies.length).toBeGreaterThan(0);
     expect(operationBodies[0].checkpointId).toBe('cp1');
-    expect(String(operationBodies[0].result)).toContain('学生');
+    expect(String(operationBodies[0].result)).toContain('用户');
 
     // 最大化状态持久化
     await panel.getByTitle('最大化').click();
@@ -104,8 +104,15 @@ test.describe('AI 助手', () => {
   });
 
   test('AI 关闭时不渲染悬浮球', async ({ page }) => {
+    // 演示库默认开启 AI，这里只覆盖站点配置验证关闭态
+    await page.route('**/Cube/Site*', async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.data = { ...(json.data ?? {}), features: { ...(json.data?.features ?? {}), ai: { enabled: false } } };
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(json) });
+    });
     await login(page);
-    await page.goto('/School/Student');
+    await page.goto('/Admin/User');
     await expect(page.getByTestId('data-table')).toBeVisible();
     await expect(page.getByTestId('ai-fab')).toHaveCount(0);
   });

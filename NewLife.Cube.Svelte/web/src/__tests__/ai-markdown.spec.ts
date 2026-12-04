@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderAiMarkdown, sanitizeLinks } from '$lib/utils/aiMarkdown';
+import { renderAiMarkdown, sanitizeLinks } from '#lib/utils/aiMarkdown.ts';
 
 describe('AI Markdown 渲染', () => {
   it('渲染 GFM 与单换行', () => {

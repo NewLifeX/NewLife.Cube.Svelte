@@ -7,7 +7,7 @@
 import { marked, type MarkedOptions } from 'marked';
 
 /** HTML 转义 */
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return String(text)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

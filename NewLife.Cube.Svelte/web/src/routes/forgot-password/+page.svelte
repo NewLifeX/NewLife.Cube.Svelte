@@ -11,10 +11,11 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { getApi } from '$lib/api';
-  import { siteTitle } from '$lib/stores/app';
-  import { validatePassword } from '$lib/utils/password';
+  import { getApi } from '#lib/api.ts';
+  import { siteTitle } from '#lib/stores/app.ts';
+  import { validatePassword } from '#lib/utils/password.ts';
   import type { LoginConfig } from '@newlifex/cube';
+  import { t } from '#lib/utils/i18n.ts';
 
   /** 新密码最小长度，与后端弱密码门限一致 */
   const minLength = 6;
@@ -71,7 +72,7 @@
     error = '';
     const account = username.trim();
     if (!account) {
-      error = '请输入手机号或邮箱';
+      error = $t('请输入手机号或邮箱');
       return;
     }
 
@@ -82,7 +83,7 @@
       step = 'verify';
       startCountdown();
     } catch (e) {
-      error = e instanceof Error ? e.message : '验证码发送失败，请稍后重试';
+      error = e instanceof Error ? e.message : $t('验证码发送失败，请稍后重试');
     } finally {
       sending = false;
     }
@@ -92,15 +93,15 @@
   async function handleReset() {
     error = '';
     if (!code.trim()) {
-      error = '请输入验证码';
+      error = $t('请输入验证码');
       return;
     }
     if (!newPassword) {
-      error = '请输入新密码';
+      error = $t('请输入新密码');
       return;
     }
     if (newPassword.length < minLength) {
-      error = `新密码不少于${minLength}位`;
+      error = $t('新密码不少于{0}位', minLength);
       return;
     }
     const strengthError = validatePassword(newPassword, config?.security);
@@ -109,7 +110,7 @@
       return;
     }
     if (newPassword !== confirmPassword) {
-      error = '两次输入的密码不一致';
+      error = $t('两次输入的密码不一致');
       return;
     }
 
@@ -123,7 +124,7 @@
       });
       goto('/login');
     } catch (e) {
-      error = e instanceof Error ? e.message : '重置密码失败，请稍后重试';
+      error = e instanceof Error ? e.message : $t('重置密码失败，请稍后重试');
     } finally {
       submitting = false;
     }
@@ -133,7 +134,7 @@
 <div class="min-h-screen flex items-center justify-center" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%)">
   <div class="w-full max-w-md mx-4">
     <div class="card">
-      <h1 class="text-2xl font-bold text-center mb-6">找回密码</h1>
+      <h1 class="text-2xl font-bold text-center mb-6">{$t('找回密码')}</h1>
 
       {#if error}
         <div class="mb-4 p-3 rounded-md bg-red-50 text-red-600 text-sm dark:bg-red-900/30 dark:text-red-400">{error}</div>
@@ -141,45 +142,45 @@
 
       {#if channelUnavailable}
         <div class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-700">
-          站点未开启短信或邮件通道，暂不支持自助重置密码，请联系管理员
+          {$t('站点未开启短信或邮件通道，暂不支持自助重置密码，请联系管理员')}
         </div>
       {:else if step === 'account'}
         <form onsubmit={(e) => { e.preventDefault(); handleSendCode(); }} class="space-y-4">
           <div>
-            <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary)" for="forgot-username">手机号或邮箱</label>
-            <input id="forgot-username" class="input" type="text" bind:value={username} oninput={onUsernameInput} placeholder="请输入手机号或邮箱" autocomplete="username" />
+            <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary)" for="forgot-username">{$t('手机号或邮箱')}</label>
+            <input id="forgot-username" class="input" type="text" bind:value={username} oninput={onUsernameInput} placeholder={$t('请输入手机号或邮箱')} autocomplete="username" />
           </div>
           <div class="flex gap-2">
-            <button type="button" class="btn btn-outline flex-1" class:btn-primary={channel === 'Sms'} onclick={() => (channel = 'Sms')}>短信</button>
-            <button type="button" class="btn btn-outline flex-1" class:btn-primary={channel === 'Mail'} onclick={() => (channel = 'Mail')}>邮箱</button>
+            <button type="button" class="btn btn-outline flex-1" class:btn-primary={channel === 'Sms'} onclick={() => (channel = 'Sms')}>{$t('短信')}</button>
+            <button type="button" class="btn btn-outline flex-1" class:btn-primary={channel === 'Mail'} onclick={() => (channel = 'Mail')}>{$t('邮箱')}</button>
           </div>
-          <button class="btn btn-primary w-full" type="submit" disabled={sending}>{sending ? '发送中...' : '发送验证码'}</button>
+          <button class="btn btn-primary w-full" type="submit" disabled={sending}>{sending ? $t('发送中...') : $t('发送验证码')}</button>
         </form>
       {:else}
         <form onsubmit={(e) => { e.preventDefault(); handleReset(); }} class="space-y-4">
           <div>
-            <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary)" for="forgot-code">验证码</label>
+            <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary)" for="forgot-code">{$t('验证码')}</label>
             <div class="flex gap-2">
-              <input id="forgot-code" class="input flex-1" type="text" bind:value={code} maxlength="6" placeholder="请输入验证码" autocomplete="one-time-code" />
+              <input id="forgot-code" class="input flex-1" type="text" bind:value={code} maxlength="6" placeholder={$t('请输入验证码')} autocomplete="one-time-code" />
               <button type="button" class="btn btn-outline whitespace-nowrap" disabled={sending || countdown > 0} onclick={handleSendCode}>
-                {countdown > 0 ? `${countdown}s` : '重新发送'}
+                {countdown > 0 ? `${countdown}s` : $t('重新发送')}
               </button>
             </div>
           </div>
           <div>
-            <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary)" for="forgot-new-password">新密码</label>
-            <input id="forgot-new-password" class="input" type="password" bind:value={newPassword} placeholder="请输入新密码" autocomplete="new-password" />
+            <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary)" for="forgot-new-password">{$t('新密码')}</label>
+            <input id="forgot-new-password" class="input" type="password" bind:value={newPassword} placeholder={$t('请输入新密码')} autocomplete="new-password" />
           </div>
           <div>
-            <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary)" for="forgot-confirm-password">确认密码</label>
-            <input id="forgot-confirm-password" class="input" type="password" bind:value={confirmPassword} placeholder="请再次输入新密码" autocomplete="new-password" />
+            <label class="block text-sm font-medium mb-1" style="color: var(--text-secondary)" for="forgot-confirm-password">{$t('确认密码')}</label>
+            <input id="forgot-confirm-password" class="input" type="password" bind:value={confirmPassword} placeholder={$t('请再次输入新密码')} autocomplete="new-password" />
           </div>
-          <button class="btn btn-primary w-full" type="submit" disabled={submitting}>{submitting ? '提交中...' : '重置密码'}</button>
-          <button type="button" class="btn btn-outline w-full" onclick={() => (step = 'account')}>上一步</button>
+          <button class="btn btn-primary w-full" type="submit" disabled={submitting}>{submitting ? $t('提交中...') : $t('重置密码')}</button>
+          <button type="button" class="btn btn-outline w-full" onclick={() => (step = 'account')}>{$t('上一步')}</button>
         </form>
       {/if}
 
-      <a class="block text-center text-sm mt-4" style="color: var(--primary)" href="/login">返回登录</a>
+      <a class="block text-center text-sm mt-4" style="color: var(--primary)" href="/login">{$t('返回登录')}</a>
       <p class="text-center text-xs mt-2" style="color: var(--text-secondary)">{$siteTitle}</p>
     </div>
   </div>

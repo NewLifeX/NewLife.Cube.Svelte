@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DataField } from '@newlifex/cube';
-import { buildTreeRows, collectTreeKeys, detectTreeField } from '$lib/utils/tree';
+import { buildTreeRows, collectTreeKeys, detectTreeField } from '#lib/utils/tree.ts';
 
 describe('树形列表', () => {
   it('按父字段重建层级，父键空/0/-1 视为根', () => {

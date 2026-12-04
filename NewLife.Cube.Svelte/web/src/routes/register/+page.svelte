@@ -2,12 +2,14 @@
   import { goto } from '$app/navigation';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
-  import { getApi } from '$lib/api';
-  import { fetchMenus } from '$lib/stores/user';
-  import { siteTitle } from '$lib/stores/app';
-  import { validatePassword, validatePasswordConfirm } from '$lib/utils/password';
-  import { saveTenant } from '$lib/utils/tenant';
+  import { getApi } from '#lib/api.ts';
+  import { fetchMenus } from '#lib/stores/user.ts';
+  import { siteTitle } from '#lib/stores/app.ts';
+  import { validatePassword, validatePasswordConfirm } from '#lib/utils/password.ts';
+  import { saveTenant } from '#lib/utils/tenant.ts';
+  import { sanitizeHtml } from '#lib/utils/sanitize.ts';
   import type { AuthCategory, LoginConfig } from '@newlifex/cube';
+  import { t } from '#lib/utils/i18n.ts';
 
   let activeTab = $state<'password' | 'mobile' | 'mail'>('password');
   let config = $state<LoginConfig | null>(null);
@@ -38,9 +40,9 @@
   const tabs = $derived.by(() => {
     const register = config?.register;
     const list: Array<{ key: 'password' | 'mobile' | 'mail'; title: string }> = [];
-    if (register?.password !== false) list.push({ key: 'password', title: '账号注册' });
-    if (register?.sms) list.push({ key: 'mobile', title: '手机注册' });
-    if (register?.mail) list.push({ key: 'mail', title: '邮箱注册' });
+    if (register?.password !== false) list.push({ key: 'password', title: $t('账号注册') });
+    if (register?.sms) list.push({ key: 'mobile', title: $t('手机注册') });
+    if (register?.mail) list.push({ key: 'mail', title: $t('邮箱注册') });
     return list;
   });
   const mailRequired = $derived(config?.register?.requireMailVerify === true);
@@ -77,7 +79,7 @@
       email = res?.data?.email ?? '';
       mobile = res?.data?.mobile ?? '';
     } catch {
-      error = 'OAuth 预填信息已过期，请重新发起登录';
+      error = $t('OAuth 预填信息已过期，请重新发起登录');
     }
   });
 
@@ -103,11 +105,11 @@
     const channel = activeTab === 'mobile' ? 'Sms' : 'Mail';
     const account = activeTab === 'mobile' ? mobile : email;
     if (!account) {
-      error = channel === 'Sms' ? '请输入手机号' : '请输入邮箱';
+      error = channel === 'Sms' ? $t('请输入手机号') : $t('请输入邮箱');
       return;
     }
     if (showCaptcha && !captchaCode) {
-      error = '请输入图形验证码';
+      error = $t('请输入图形验证码');
       return;
     }
     sending = true;
@@ -130,7 +132,7 @@
         }
       }, 1000);
     } catch (e) {
-      error = e instanceof Error ? e.message : '发送失败';
+      error = e instanceof Error ? e.message : $t('发送失败');
       if (showCaptcha) await loadCaptcha();
     } finally {
       sending = false;
@@ -174,28 +176,28 @@
     }
     if (!oauthMode && activeTab === 'password') {
       if (!username) {
-        error = '请输入用户名';
+        error = $t('请输入用户名');
         return;
       }
       if (mailRequired && !email) {
-        error = '请输入邮箱';
+        error = $t('请输入邮箱');
         return;
       }
       if (mobileRequired && !mobile) {
-        error = '请输入手机号';
+        error = $t('请输入手机号');
         return;
       }
     }
     if (activeTab === 'mobile' && (!mobile || !code)) {
-      error = '请填写手机号和验证码';
+      error = $t('请填写手机号和验证码');
       return;
     }
     if (activeTab === 'mail' && (!email || !code)) {
-      error = '请填写邮箱和验证码';
+      error = $t('请填写邮箱和验证码');
       return;
     }
     if (showCaptcha && !captchaCode) {
-      error = '请输入图形验证码';
+      error = $t('请输入图形验证码');
       return;
     }
 
@@ -205,18 +207,18 @@
       const res = await getApi().user.register(buildPayload() as never);
       const data = (res?.data ?? {}) as unknown as Record<string, unknown>;
       if (data.pendingActivation) {
-        pending = '注册成功，请先完成邮箱/手机激活后再登录';
+        pending = $t('注册成功，请先完成邮箱/手机激活后再登录');
         return;
       }
       if (data.accessToken) {
         getApi().tokenManager.setToken(String(data.accessToken), Number(data.expireIn) || undefined);
         await fetchMenus();
-        await goto('/', { replaceState: true });
+        await goto('/', { replace: true });
         return;
       }
-      await goto('/login', { replaceState: true });
+      await goto('/login', { replace: true });
     } catch (e) {
-      error = e instanceof Error ? e.message : '注册失败';
+      error = e instanceof Error ? e.message : $t('注册失败');
       if (showCaptcha) await loadCaptcha();
     } finally {
       loading = false;
@@ -225,19 +227,19 @@
 </script>
 
 <svelte:head>
-  <title>注册账号 - {$siteTitle}</title>
+  <title>{$t('注册账号')} - {$siteTitle}</title>
 </svelte:head>
 
 <div class="flex min-h-screen items-center justify-center bg-gradient-to-br from-indigo-500 to-purple-600 px-4">
   <div class="w-full max-w-lg">
     <div class="card">
       <div class="mb-4 text-center">
-        <h1 class="text-2xl font-bold">注册账号</h1>
+        <h1 class="text-2xl font-bold">{$t('注册账号')}</h1>
         <p class="mt-1 text-sm" style="color: var(--text-secondary)">{$siteTitle}</p>
       </div>
 
       {#if oauthMode}
-        <div class="mb-3 rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-700">第三方账号首次登录，请补全密码完成本地账号创建</div>
+        <div class="mb-3 rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-700">{$t('第三方账号首次登录，请补全密码完成本地账号创建')}</div>
       {/if}
       {#if error}
         <div role="alert" class="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-600">{error}</div>
@@ -245,7 +247,7 @@
       {#if pending}
         <div role="alert" class="mb-3 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
           {pending}
-          <a class="ml-2 underline" href="/login">去登录</a>
+          <a class="ml-2 underline" href="/login">{$t('去登录')}</a>
         </div>
       {/if}
 
@@ -262,71 +264,71 @@
       <form class="space-y-3" onsubmit={onSubmit}>
         {#if needUsername}
           <div>
-            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">用户名</label>
-            <input class="input" type="text" bind:value={username} readonly={oauthMode} placeholder="请输入用户名" autocomplete="username" />
+            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('用户名')}</label>
+            <input class="input" type="text" bind:value={username} readonly={oauthMode} placeholder={$t('请输入用户名')} autocomplete="username" />
           </div>
         {/if}
         {#if needMailField}
           <div>
-            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">邮箱{mailRequired ? ' *' : ''}</label>
-            <input class="input" type="email" bind:value={email} placeholder="请输入邮箱" autocomplete="email" />
+            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('邮箱')}{mailRequired ? ' *' : ''}</label>
+            <input class="input" type="email" bind:value={email} placeholder={$t('请输入邮箱')} autocomplete="email" />
           </div>
         {/if}
         {#if needMobileField}
           <div>
-            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">手机号{mobileRequired ? ' *' : ''}</label>
-            <input class="input" type="tel" bind:value={mobile} placeholder="请输入手机号" autocomplete="tel" />
+            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('手机号')}{mobileRequired ? ' *' : ''}</label>
+            <input class="input" type="tel" bind:value={mobile} placeholder={$t('请输入手机号')} autocomplete="tel" />
           </div>
         {/if}
         {#if activeTab === 'mobile' || activeTab === 'mail'}
           <div>
-            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">验证码</label>
+            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('验证码')}</label>
             <div class="flex gap-2">
-              <input class="input flex-1" type="text" bind:value={code} placeholder="请输入验证码" autocomplete="one-time-code" />
+              <input class="input flex-1" type="text" bind:value={code} placeholder={$t('请输入验证码')} autocomplete="one-time-code" />
               <button type="button" class="btn btn-outline whitespace-nowrap" disabled={countdown > 0 || sending} onclick={sendRegisterCode}>
-                {countdown > 0 ? `${countdown}s` : '获取验证码'}
+                {countdown > 0 ? `${countdown}s` : $t('获取验证码')}
               </button>
             </div>
           </div>
         {/if}
         {#if showCaptcha}
           <div>
-            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">图形验证码</label>
+            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('图形验证码')}</label>
             <div class="flex items-center gap-2">
-              <input class="input flex-1" type="text" bind:value={captchaCode} placeholder="请输入图形验证码" />
+              <input class="input flex-1" type="text" bind:value={captchaCode} placeholder={$t('请输入图形验证码')} />
               <button type="button" class="h-10 min-w-24 rounded border px-2" style="border-color: var(--border)" onclick={loadCaptcha}>
                 {#if captchaImage}
-                  <img src={captchaImage} alt="验证码" class="h-8" />
+                  <img src={captchaImage} alt={$t('验证码')} class="h-8" />
                 {:else if captchaSvg}
-                  <span class="block h-8 w-24 overflow-hidden">{@html captchaSvg}</span>
+                  <span class="block h-8 w-24 overflow-hidden">{@html sanitizeHtml(captchaSvg)}</span>
                 {:else}
-                  <span class="text-xs">刷新验证码</span>
+                  <span class="text-xs">{$t('刷新验证码')}</span>
                 {/if}
               </button>
             </div>
           </div>
         {/if}
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">密码</label>
-          <input class="input" type="password" bind:value={password} placeholder="请输入密码" autocomplete="new-password" />
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('密码')}</label>
+          <input class="input" type="password" bind:value={password} placeholder={$t('请输入密码')} autocomplete="new-password" />
         </div>
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">确认密码</label>
-          <input class="input" type="password" bind:value={confirmPassword} placeholder="请再次输入密码" autocomplete="new-password" />
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('确认密码')}</label>
+          <input class="input" type="password" bind:value={confirmPassword} placeholder={$t('请再次输入密码')} autocomplete="new-password" />
         </div>
         {#if enableTenant}
           <div>
-            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">租户编码</label>
-            <input class="input" type="text" bind:value={tenantCode} placeholder="请输入租户编码" />
+            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('租户编码')}</label>
+            <input class="input" type="text" bind:value={tenantCode} placeholder={$t('请输入租户编码')} />
           </div>
         {/if}
         <button class="btn btn-primary w-full" type="submit" disabled={loading}>
-          {loading ? '提交中...' : oauthMode ? '完成绑定并登录' : '立即注册'}
+          {loading ? $t('提交中...') : oauthMode ? $t('完成绑定并登录') : $t('立即注册')}
         </button>
       </form>
 
       <div class="mt-3 text-center text-sm">
-        已有账号？<a style="color: var(--primary)" href="/login">去登录</a>
+        {$t('已有账号？')}<a style="color: var(--primary)" href="/login">{$t('去登录')}</a>
       </div>
     </div>
   </div>

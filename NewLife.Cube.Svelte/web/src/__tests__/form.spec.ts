@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DataField } from '@newlifex/cube';
-import { buildSubmitData, formatFieldErrors, isBlank, normalizeFieldValue, validateFields } from '$lib/utils/form';
+import { buildSubmitData, formatFieldErrors, isBlank, normalizeFieldValue, validateFields } from '#lib/utils/form.ts';
 
 const fields = [
   { name: 'Id', typeName: 'Int32', primaryKey: true },

@@ -10,9 +10,9 @@ const { fakeApi } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('$lib/api', () => ({ getApi: () => fakeApi }));
+vi.mock('#lib/api.ts', () => ({ getApi: () => fakeApi }));
 
-import { displayName, getMenuPermission, menus, user } from '$lib/stores/user';
+import { displayName, getMenuPermission, menus, user } from '#lib/stores/user.ts';
 
 describe('Svelte 用户 Store', () => {
   it('按路径解析菜单权限，未命中返回空对象', () => {

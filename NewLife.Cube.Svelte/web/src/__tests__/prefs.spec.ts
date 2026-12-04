@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import type { DataField } from '@newlifex/cube';
-import { applyColumnPrefs, buildColumnPrefs, loadColumnPrefs, saveColumnPrefs, clearColumnPrefs } from '$lib/utils/prefs';
+import { applyColumnPrefs, buildColumnPrefs, loadColumnPrefs, saveColumnPrefs, clearColumnPrefs } from '#lib/utils/prefs.ts';
 
 function createStorage() {
   const map = new Map<string, string>();
@@ -56,5 +56,16 @@ describe('列偏好', () => {
     const prefs = buildColumnPrefs(fields, ['hidden']);
     expect(prefs.order).toEqual(['Id', 'Name', 'Hidden', 'Age']);
     expect(prefs.hidden).toEqual(['Hidden']);
+  });
+
+  it('固定列持久化并在应用时写回字段', () => {
+    saveColumnPrefs('/School/Student', { order: ['Id', 'Name'], hidden: [], fixed: { Name: 'left', Age: 'right' } });
+    const loaded = loadColumnPrefs('/School/Student');
+    expect(loaded.fixed).toEqual({ Name: 'left', Age: 'right' });
+
+    const applied = applyColumnPrefs(fields, loaded);
+    expect(applied.find((field) => field.name === 'Name')?.fixed).toBe('left');
+    expect(applied.find((field) => field.name === 'Age')?.fixed).toBe('right');
+    expect(applied.find((field) => field.name === 'Id')?.fixed).toBeUndefined();
   });
 });

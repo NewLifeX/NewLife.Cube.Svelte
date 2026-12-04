@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { applyAiFillValues, clearAiFillTargets, registerAiFillTarget } from '$lib/utils/aiFormBridge';
+import { applyAiFillValues, clearAiFillTargets, registerAiFillTarget } from '#lib/utils/aiFormBridge.ts';
 
 describe('AI 填表桥接', () => {
   beforeEach(() => {

@@ -1,7 +1,8 @@
 import { writable, derived, get } from 'svelte/store';
-import { getApi } from '$lib/api';
+import { getApi } from '#lib/api.ts';
 import type { LoginResult, MenuItem, PasswordLoginOptions, TenantItem, UserInfo } from '@newlifex/cube';
 import { getMenuPermission as resolveMenuPermission } from '@newlifex/cube';
+import { tx } from '../utils/i18n.ts';
 
 export const user = writable<UserInfo | null>(null);
 export const menus = writable<MenuItem[]>([]);
@@ -29,6 +30,14 @@ export interface LoginOutcome {
   pendingActivation?: boolean;
   /** 已发送激活的渠道 */
   channels?: string[];
+  /** 业务错误码（429=限流，403=禁止） */
+  code?: number;
+}
+
+/** 从异常提取业务错误码 */
+function errorCode(error: unknown): number | undefined {
+  const code = (error as { code?: unknown })?.code;
+  return typeof code === 'number' ? code : undefined;
 }
 
 /**
@@ -51,19 +60,19 @@ export async function login(username: string, password: string, opts?: PasswordL
     if (mfaToken) return { ok: false, message, data, mfaToken };
 
     if (data?.pendingActivation) {
-      return { ok: false, message: message || '账号尚未激活，请先完成激活后再登录', data, pendingActivation: true, channels: data.channels };
+      return { ok: false, message: message || tx('账号尚未激活，请先完成激活后再登录'), data, pendingActivation: true, channels: data.channels };
     }
 
     if (data?.accessToken) {
       // loginWithPassword 只负责请求，令牌持久化由皮肤写入
       getApi().tokenManager.setToken(data.accessToken, data.expireIn);
       await fetchUserInfo();
-      return { ok: true, message: message || '登录成功', data };
+      return { ok: true, message: message || tx('登录成功'), data };
     }
 
-    return { ok: false, message: message || '用户名或密码错误', data };
+    return { ok: false, message: message || tx('用户名或密码错误'), data };
   } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : '登录失败，请稍后重试' };
+    return { ok: false, message: error instanceof Error ? error.message : tx('登录失败，请稍后重试'), code: errorCode(error) };
   }
 }
 
@@ -80,14 +89,14 @@ export async function loginByCode(
     if (data?.accessToken) {
       getApi().tokenManager.setToken(data.accessToken, data.expireIn);
       await fetchUserInfo();
-      return { ok: true, message: message || '登录成功', data };
+      return { ok: true, message: message || tx('登录成功'), data };
     }
     if (data?.pendingActivation) {
-      return { ok: false, message: message || '账号尚未激活，请先完成激活后再登录', data, pendingActivation: true, channels: data.channels };
+      return { ok: false, message: message || tx('账号尚未激活，请先完成激活后再登录'), data, pendingActivation: true, channels: data.channels };
     }
-    return { ok: false, message: message || '登录失败', data };
+    return { ok: false, message: message || tx('登录失败'), data };
   } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : '登录失败，请稍后重试' };
+    return { ok: false, message: error instanceof Error ? error.message : tx('登录失败，请稍后重试'), code: errorCode(error) };
   }
 }
 
@@ -99,11 +108,11 @@ export async function verifyMfa(mfaToken: string, code: string): Promise<LoginOu
     if (data?.accessToken) {
       getApi().tokenManager.setToken(data.accessToken, data.expireIn);
       await fetchUserInfo();
-      return { ok: true, message: res?.message || '登录成功', data };
+      return { ok: true, message: res?.message || tx('登录成功'), data };
     }
-    return { ok: false, message: res?.message || '验证码错误', data };
+    return { ok: false, message: res?.message || tx('验证码错误'), data };
   } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : '验证失败', data: null };
+    return { ok: false, message: error instanceof Error ? error.message : tx('验证失败'), data: null };
   }
 }
 

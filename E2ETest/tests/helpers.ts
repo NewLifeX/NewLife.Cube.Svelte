@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 export const BASE_URL = process.env.E2E_BASE_URL || 'http://localhost:7125';
 
@@ -43,28 +43,21 @@ export async function openAddModal(page: Page) {
   return modal;
 }
 
-/** 通过 API 创建学生，要求 code=0 */
-export async function apiCreateStudent(page: Page, name: string, extra: Record<string, unknown> = {}) {
-  const res = await page.request.post('/api/School/Student', {
-    data: { Name: name, Sex: 1, Age: 18, Weight: 60.5, Amount: 100.5, Enable: true, ...extra },
+/** 通过 API 创建字典参数（名称/种类为后端必填，其余缺省） */
+export async function apiCreateParameter(page: Page, name: string, extra: Record<string, unknown> = {}) {
+  const res = await page.request.post('/api/Admin/Parameter', {
+    data: { Name: name, Kind: 0, Ex1: 0, Ex2: 0, Ex3: 0, ...extra },
   });
-  expect(res.ok(), `POST /api/School/Student HTTP ${res.status()}`).toBeTruthy();
+  expect(res.ok(), `POST /api/Admin/Parameter HTTP ${res.status()}`).toBeTruthy();
   const json = await res.json();
   expect(json.code, JSON.stringify(json)).toBe(0);
   return json.data as { id: number; name: string };
 }
 
-/** 通过 API 删除学生（容忍不存在） */
-export async function apiDeleteStudent(page: Page, id: number) {
-  const res = await page.request.delete(`/api/School/Student/${id}`);
+/** 通过 API 删除字典参数（容忍不存在） */
+export async function apiDeleteParameter(page: Page, id: number) {
+  const res = await page.request.delete(`/api/Admin/Parameter/${id}`);
   return res.ok();
-}
-
-/** 通过 API 查询学生列表 */
-export async function apiListStudents(page: Page, params: Record<string, unknown> = {}) {
-  const res = await page.request.get('/api/School/Student', { params: { pageIndex: 0, pageSize: 100, ...params } });
-  expect(res.ok()).toBeTruthy();
-  return res.json();
 }
 
 /** 表格数据行（带 data-row-key，排除空状态与统计行） */
@@ -75,5 +68,46 @@ export function tableRows(page: Page) {
 /** 按名称搜索 */
 export async function searchKeyword(page: Page, keyword: string) {
   await page.getByTestId('search-keyword').fill(keyword);
-  await page.getByRole('button', { name: '搜索', exact: true }).click();
+  await page.getByTestId('search-submit').click();
+}
+
+/** 展开高级搜索，让被折叠的搜索字段全部渲染 */
+export async function showAdvancedSearch(page: Page) {
+  const button = page.getByTestId('search-advanced');
+  if ((await button.count()) === 0) return;
+  if ((await button.innerText()).includes('高级')) await button.click();
+  await expect(button).toContainText('收起');
+}
+
+/** 搜索区字段容器（按标签文字定位） */
+export function searchField(page: Page, label: string) {
+  return page.locator('.search-field').filter({ hasText: label }).first();
+}
+
+/** 忽略结果地删除资源（用例清理用） */
+export async function pageDelete(page: Page, url: string) {
+  await page.request.delete(url);
+}
+
+/** 通过 API 创建用户（名称唯一，角色默认普通用户） */
+export async function apiCreateUser(page: Page, name: string, extra: Record<string, unknown> = {}) {
+  const res = await page.request.post('/api/Admin/User', {
+    data: { Name: name, Password: 'admin123', DisplayName: name, Sex: 1, Enable: true, RoleId: 3, ...extra },
+  });
+  const json = await res.json();
+  expect(json.code, JSON.stringify(json)).toBe(0);
+  return json.data as { id: number; name: string };
+}
+
+/** 通过 API 查询列表 */
+export async function apiFind(page: Page, url: string, params: Record<string, unknown> = {}) {
+  const res = await page.request.get(url, { params: { pageIndex: 0, pageSize: 50, ...params } });
+  expect(res.ok(), `GET ${url} HTTP ${res.status()}`).toBeTruthy();
+  return (await res.json()) as { data?: Array<Record<string, any>>; page?: { totalCount?: number } };
+}
+
+/** 表单字段容器：标签在 .form-field 内，控件紧随其后 */
+export function formItem(page: Page, modal: Locator, label: string) {
+  const labelLocator = page.locator('label').filter({ hasText: new RegExp(`^\\s*${label}\\s*\\*?\\s*$`) });
+  return modal.locator('.form-field').filter({ has: labelLocator }).first();
 }

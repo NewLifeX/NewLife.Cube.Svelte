@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DataField } from '@newlifex/cube';
-import { buildSearchParams, hasSearchConditions, isKeywordField, isRangeField, searchPlaceholder } from '$lib/utils/search';
+import { buildSearchParams, hasSearchConditions, isKeywordField, isRangeField, searchPlaceholder } from '#lib/utils/search.ts';
 
 const fields = [
   { name: 'Q', kind: 'keyword', displayName: '关键字' },

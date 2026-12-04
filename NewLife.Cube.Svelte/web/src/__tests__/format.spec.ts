@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DataField } from '@newlifex/cube';
-import { formatDateTime, formatFieldValue, isColorField, isFileField, isImageField, rawFieldValue, resolveFieldLink, splitMultiValue } from '$lib/utils/format';
+import { formatDateTime, formatFieldValue, isColorField, isFileField, isImageField, rawFieldValue, resolveFieldLink, splitMultiValue } from '#lib/utils/format.ts';
 
 describe('展示格式化', () => {
   it('日期时间只截断已有格式，不做时区换算', () => {
@@ -34,5 +34,11 @@ describe('展示格式化', () => {
     expect(isImageField({ itemType: 'image' } as DataField)).toBe(true);
     expect(isFileField({ itemType: 'file' } as DataField)).toBe(true);
     expect(isColorField({ itemType: 'color' } as DataField)).toBe(true);
+  });
+
+  it('百分比/金额/GMK 按 ItemType 格式化', () => {
+    expect(formatFieldValue({ name: 'Rate', itemType: 'percent', typeName: 'Double', scale: 1 } as DataField, 0.856)).toBe('85.6%');
+    expect(formatFieldValue({ name: 'Amount', itemType: 'money', typeName: 'Decimal' } as DataField, 1234.5)).toBe('¥1,234.50');
+    expect(formatFieldValue({ name: 'Size', itemType: 'GMK', typeName: 'Int64' } as DataField, 2048)).toBe('2K');
   });
 });

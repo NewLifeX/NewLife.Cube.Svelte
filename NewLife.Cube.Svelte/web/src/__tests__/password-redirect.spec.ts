@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { validatePassword, validatePasswordConfirm } from '$lib/utils/password';
-import { isAuthPath, resolveLoginRedirect, buildLoginLocation } from '$lib/utils/redirect';
+import { validatePassword, validatePasswordConfirm } from '#lib/utils/password.ts';
+import { isAuthPath, resolveLoginRedirect, buildLoginLocation } from '#lib/utils/redirect.ts';
 
 describe('密码规则', () => {
   it('按站点复杂度正则校验', () => {

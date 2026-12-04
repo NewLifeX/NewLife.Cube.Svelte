@@ -6,6 +6,7 @@
  */
 import type { DataField, FieldError } from '@newlifex/cube';
 import { resolveModelKey, resolveWidget } from '@newlifex/cube';
+import { tx } from './i18n.ts';
 
 /** 数值类型名（小写） */
 const NUMERIC_TYPES = new Set([
@@ -154,7 +155,7 @@ export function validateFields(fields: DataField[], model: Record<string, unknow
     const label = field.displayName || field.name;
 
     if (isFieldRequired(field, model) && isBlank(value)) {
-      errors.push({ field: field.name, message: `${label}不能为空` });
+      errors.push({ field: field.name, message: tx('{0}不能为空', label) });
       continue;
     }
     if (isBlank(value)) continue;
@@ -164,31 +165,31 @@ export function validateFields(fields: DataField[], model: Record<string, unknow
     if (type === 'string' && field.length && field.length > 0) {
       const length = Array.isArray(value) ? value.join(',').length : String(value).length;
       if (length > field.length) {
-        errors.push({ field: field.name, message: `${label}长度不能超过 ${field.length} 个字符` });
+        errors.push({ field: field.name, message: tx('{0}长度不能超过 {1} 个字符', label, field.length) });
         continue;
       }
     }
     if (widget === 'email' && !MAIL_PATTERN.test(String(value))) {
-      errors.push({ field: field.name, message: `${label}格式不正确` });
+      errors.push({ field: field.name, message: tx('{0}格式不正确', label) });
       continue;
     }
     if (widget === 'phone' && !MOBILE_PATTERN.test(String(value))) {
-      errors.push({ field: field.name, message: `${label}格式不正确` });
+      errors.push({ field: field.name, message: tx('{0}格式不正确', label) });
       continue;
     }
     if (widget === 'url' && !URL_PATTERN.test(String(value))) {
-      errors.push({ field: field.name, message: `${label}必须是合法网址` });
+      errors.push({ field: field.name, message: tx('{0}必须是合法网址', label) });
       continue;
     }
     if ((widget === 'number' || widget === 'mapInput') && !Number.isFinite(Number(value))) {
-      errors.push({ field: field.name, message: `${label}必须是数字` });
+      errors.push({ field: field.name, message: tx('{0}必须是数字', label) });
       continue;
     }
     if (widget === 'json') {
       try {
         JSON.parse(String(value));
       } catch {
-        errors.push({ field: field.name, message: `${label}必须是合法 JSON` });
+        errors.push({ field: field.name, message: tx('{0}必须是合法 JSON', label) });
       }
     }
   }
@@ -201,7 +202,7 @@ export function formatFieldErrors(errors: FieldError[]): string {
 }
 
 /** 从错误对象提取可展示消息（ApiError / Error / 纯文本） */
-export function errorMessage(error: unknown, fallback = '操作失败'): string {
+export function errorMessage(error: unknown, fallback = tx('操作失败')): string {
   if (error instanceof Error && error.message) return error.message;
   if (typeof error === 'string' && error) return error;
   return fallback;

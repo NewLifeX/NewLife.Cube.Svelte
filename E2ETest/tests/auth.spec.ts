@@ -39,24 +39,24 @@ test.describe('认证与会话', () => {
     await login(page);
     await expect(page.getByRole('heading', { level: 2 })).toContainText('管理员');
     await expect(page.getByText('用户总数')).toBeVisible();
-    await expect(page.getByRole('button', { name: '搜索菜单 Ctrl K' })).toBeVisible();
+    await expect(page.getByTestId('menu-search-trigger')).toBeVisible();
     const sidebar = page.locator('aside').first();
-    await expect(sidebar.getByText('教务系统', { exact: true })).toBeVisible();
+    await expect(sidebar.getByText('系统管理', { exact: true })).toBeVisible();
   });
 
   test('未登录访问受保护页面跳转登录页并携带回跳地址', async ({ page }) => {
-    await page.goto('/School/Student');
-    await page.waitForURL(/\/login\?redirect=/);
+    await page.goto('/Admin/User');
+    await expect(page).toHaveURL(/\/login\?redirect=/, { timeout: 15_000 });
     await expect(page.getByPlaceholder('请输入用户名')).toBeVisible();
   });
 
   test('登录后回跳到原访问页面', async ({ page }) => {
-    await page.goto('/School/Student');
-    await page.waitForURL(/\/login\?redirect=/);
+    await page.goto('/Admin/User');
+    await expect(page).toHaveURL(/\/login\?redirect=/, { timeout: 15_000 });
     await page.getByPlaceholder('请输入用户名').fill('admin');
     await page.getByPlaceholder('请输入密码').fill('admin');
     await page.getByRole('button', { name: '登录', exact: true }).click();
-    await page.waitForURL('**/School/Student');
+    await page.waitForURL('**/Admin/User');
     await expect(page.getByTestId('data-table')).toBeVisible();
   });
 
@@ -90,8 +90,9 @@ test.describe('认证与会话', () => {
     await login(page);
     await page.getByTestId('user-menu').click();
     await page.getByRole('button', { name: '退出登录' }).click();
-    await page.waitForURL(/\/login/);
-    await page.goto('/School/Student');
-    await page.waitForURL(/\/login/);
+    await expect(page).toHaveURL(/\/login/);
+    await expect(page.getByPlaceholder('请输入用户名')).toBeVisible();
+    await page.goto('/Admin/User');
+    await expect(page).toHaveURL(/\/login/);
   });
 });

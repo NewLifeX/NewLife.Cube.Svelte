@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
-  import { getApi } from '$lib/api';
-  import { siteTitle } from '$lib/stores/app';
-  import { user, fetchUserInfo } from '$lib/stores/user';
-  import { toast } from '$lib/stores/toast';
-  import { errorMessage } from '$lib/utils/form';
+  import { getApi } from '#lib/api.ts';
+  import { siteTitle } from '#lib/stores/app.ts';
+  import { user, fetchUserInfo } from '#lib/stores/user.ts';
+  import { toast } from '#lib/stores/toast.ts';
+  import { errorMessage } from '#lib/utils/form.ts';
   import type { UserInfo } from '@newlifex/cube';
+  import { t } from '#lib/utils/i18n.ts';
 
   let loading = $state(false);
   let saving = $state(false);
@@ -23,6 +24,10 @@
   let avatarUrl = $state('');
   let remark = $state('');
   let registerTime = $state('');
+  let logins = $state(0);
+  let lastLogin = $state('');
+  let lastLoginIP = $state('');
+  let online = $state(false);
 
   let avatarInput: HTMLInputElement | null = $state(null);
 
@@ -38,6 +43,10 @@
     avatarUrl = info.avatar ?? '';
     remark = info.remark ?? '';
     registerTime = info.registerTime && !info.registerTime.startsWith('0001') ? String(info.registerTime) : '';
+    logins = Number(info.logins ?? 0) || 0;
+    lastLogin = info.lastLogin && !String(info.lastLogin).startsWith('0001') ? String(info.lastLogin) : '';
+    lastLoginIP = info.lastLoginIP ?? '';
+    online = !!info.online;
   }
 
   onMount(async () => {
@@ -47,7 +56,7 @@
       const res = await getApi().user.profile();
       applyUser(res?.data);
     } catch (e) {
-      error = errorMessage(e, '资料加载失败');
+      error = errorMessage(e, $t('资料加载失败'));
     } finally {
       loading = false;
     }
@@ -64,16 +73,16 @@
     if (!file) return;
     uploading = true;
     try {
-      const res = await getApi().page.uploadFile('/Admin/User', file, { id: Number($user?.id ?? 0), title: '头像' });
+      const res = await getApi().page.uploadFile('/Admin/User', file, { id: Number($user?.id ?? 0), title: $t('头像') });
       const path = (res?.data as { filePath?: string } | undefined)?.filePath;
       if (path) {
         avatarUrl = String(path);
-        toast.success('头像已上传，保存后生效');
+        toast.success($t('头像已上传，保存后生效'));
       } else {
-        toast.error(res?.message || '上传失败');
+        toast.error(res?.message || $t('上传失败'));
       }
     } catch (e) {
-      toast.error(errorMessage(e, '上传失败'));
+      toast.error(errorMessage(e, $t('上传失败')));
     } finally {
       uploading = false;
     }
@@ -93,11 +102,11 @@
         avatar: avatarUrl || null,
         remark: remark || null,
       });
-      toast.success('资料已保存');
+      toast.success($t('资料已保存'));
       applyUser(res?.data);
       await fetchUserInfo();
     } catch (e) {
-      error = errorMessage(e, '保存失败');
+      error = errorMessage(e, $t('保存失败'));
       toast.error(error);
     } finally {
       saving = false;
@@ -106,16 +115,16 @@
 </script>
 
 <svelte:head>
-  <title>个人资料 - {$siteTitle}</title>
+  <title>{$t('个人资料')} - {$siteTitle}</title>
 </svelte:head>
 
 <div class="mx-auto max-w-4xl">
   <div class="card">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h2 class="text-xl font-bold">个人资料</h2>
+      <h2 class="text-xl font-bold">{$t('个人资料')}</h2>
       <div class="flex gap-2">
-        <button class="btn btn-outline btn-sm" onclick={() => goto('/')}>返回首页</button>
-        <button class="btn btn-primary btn-sm" disabled={saving} onclick={save} data-testid="profile-save">{saving ? '保存中...' : '保存'}</button>
+        <button class="btn btn-outline btn-sm" onclick={() => goto('/')}>{$t('返回首页')}</button>
+        <button class="btn btn-primary btn-sm" disabled={saving} onclick={save} data-testid="profile-save">{saving ? $t('保存中...') : $t('保存')}</button>
       </div>
     </div>
 
@@ -124,7 +133,7 @@
     {/if}
 
     {#if loading}
-      <p class="py-12 text-center text-sm" style="color: var(--text-secondary)">正在加载资料…</p>
+      <p class="py-12 text-center text-sm" style="color: var(--text-secondary)">{$t('正在加载资料…')}</p>
     {:else}
       <div class="mb-5 flex flex-wrap items-center gap-4">
         <div class="flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-indigo-600 text-xl font-semibold text-white">
@@ -135,51 +144,70 @@
           {/if}
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <input class="input w-72" type="text" bind:value={avatarUrl} placeholder="头像地址" />
-          <button class="btn btn-outline btn-sm" disabled={uploading} onclick={chooseAvatar}>{uploading ? '上传中...' : '上传头像'}</button>
+          <span class="rounded-full px-2 py-0.5 text-[11px]" style="background: {online ? 'rgba(22,163,74,.12)' : 'var(--bg-secondary)'}; color: {online ? 'var(--success)' : 'var(--text-secondary)'}">
+            {online ? $t('在线') : $t('离线')}
+          </span>
+          <span class="rounded-full px-2 py-0.5 text-[11px]" style="background: var(--bg-secondary); color: var(--text-secondary)">{$t('登录 {0} 次', logins)}</span>
+          {#if lastLogin}<span class="text-[11px]" style="color: var(--text-secondary)">{$t('上次登录')} {lastLogin}</span>{/if}
+          {#if lastLoginIP}<span class="text-[11px]" style="color: var(--text-secondary)">IP {lastLoginIP}</span>{/if}
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input class="input w-72" type="text" bind:value={avatarUrl} placeholder={$t('头像地址')} />
+          <button class="btn btn-outline btn-sm" disabled={uploading} onclick={chooseAvatar}>{uploading ? $t('上传中...') : $t('上传头像')}</button>
           <input bind:this={avatarInput} type="file" accept="image/*" class="hidden" onchange={onAvatarFile} />
         </div>
       </div>
 
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">用户名</label>
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('用户名')}</label>
           <input class="input" type="text" value={name} disabled />
         </div>
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">角色</label>
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('角色')}</label>
           <input class="input" type="text" value={roleName || '-'} disabled />
         </div>
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">昵称</label>
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('昵称')}</label>
           <input class="input" type="text" bind:value={displayName} data-testid="profile-display-name" />
         </div>
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">性别</label>
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('性别')}</label>
           <select class="input" bind:value={sex}>
-            <option value={0}>未知</option>
-            <option value={1}>男</option>
-            <option value={2}>女</option>
+            <option value={0}>{$t('未知')}</option>
+            <option value={1}>{$t('男')}</option>
+            <option value={2}>{$t('女')}</option>
           </select>
         </div>
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">邮箱</label>
-          <input class="input" type="email" bind:value={mail} placeholder="请输入邮箱" />
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('邮箱')}</label>
+          <input class="input" type="email" bind:value={mail} placeholder={$t('请输入邮箱')} />
         </div>
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">手机</label>
-          <input class="input" type="tel" bind:value={mobile} placeholder="请输入手机号" />
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('手机')}</label>
+          <input class="input" type="tel" bind:value={mobile} placeholder={$t('请输入手机号')} />
         </div>
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">生日</label>
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('生日')}</label>
           <input class="input" type="date" bind:value={birthday} />
         </div>
         <div>
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">注册时间</label>
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('注册时间')}</label>
           <input class="input" type="text" value={registerTime || '-'} disabled />
         </div>
+        <div>
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('上次登录')}</label>
+          <input class="input" type="text" value={lastLogin || '-'} disabled />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('登录 IP')}</label>
+          <input class="input" type="text" value={lastLoginIP || '-'} disabled />
+        </div>
+        <div class="flex items-end">
+          <a class="btn btn-outline btn-sm" href="/account/security">{$t('安全中心')}</a>
+        </div>
         <div class="sm:col-span-2">
-          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">备注</label>
+          <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('备注')}</label>
           <textarea class="input min-h-[80px]" bind:value={remark}></textarea>
         </div>
       </div>

@@ -2,8 +2,9 @@
   import { goto } from '$app/navigation';
   import { onMount, onDestroy } from 'svelte';
   import { page } from '$app/state';
-  import { getApi } from '$lib/api';
-  import { siteTitle } from '$lib/stores/app';
+  import { getApi } from '#lib/api.ts';
+  import { siteTitle } from '#lib/stores/app.ts';
+  import { t } from '#lib/utils/i18n.ts';
 
   let linking = $state(false);
   let linkResult = $state<{ success: boolean; title: string; subtitle: string } | null>(null);
@@ -36,14 +37,14 @@
       const ok = !!res?.data?.activated;
       linkResult = {
         success: ok,
-        title: ok ? '激活成功' : '激活失败',
-        subtitle: ok ? '账号已激活，请使用新账号登录' : res?.message || '激活链接无效或已过期',
+        title: ok ? $t('激活成功') : $t('激活失败'),
+        subtitle: ok ? $t('账号已激活，请使用新账号登录') : res?.message || $t('激活链接无效或已过期'),
       };
     } catch (e) {
       linkResult = {
         success: false,
-        title: '激活失败',
-        subtitle: e instanceof Error ? e.message : '激活链接无效或已过期',
+        title: $t('激活失败'),
+        subtitle: e instanceof Error ? e.message : $t('激活链接无效或已过期'),
       };
     } finally {
       linking = false;
@@ -53,7 +54,7 @@
   async function activate(event: Event) {
     event.preventDefault();
     if (!account || !code) {
-      message = '请填写邮箱/手机号与验证码';
+      message = $t('请填写邮箱/手机号与验证码');
       success = false;
       return;
     }
@@ -62,11 +63,11 @@
     try {
       const res = await getApi().user.activateByCode({ channel, account, code });
       success = !!res?.data?.activated;
-      message = success ? '激活成功，请使用该账号登录' : res?.message || '激活失败';
-      if (success) await goto('/login', { replaceState: true });
+      message = success ? $t('激活成功，请使用该账号登录') : res?.message || $t('激活失败');
+      if (success) await goto('/login', { replace: true });
     } catch (e) {
       success = false;
-      message = e instanceof Error ? e.message : '激活失败';
+      message = e instanceof Error ? e.message : $t('激活失败');
     } finally {
       activating = false;
     }
@@ -74,7 +75,7 @@
 
   async function resend() {
     if (!account) {
-      message = '请输入邮箱或手机号';
+      message = $t('请输入邮箱或手机号');
       success = false;
       return;
     }
@@ -91,7 +92,7 @@
         }
       }, 1000);
     } catch (e) {
-      message = e instanceof Error ? e.message : '发送失败';
+      message = e instanceof Error ? e.message : $t('发送失败');
       success = false;
     } finally {
       sending = false;
@@ -100,24 +101,24 @@
 </script>
 
 <svelte:head>
-  <title>账号激活 - {$siteTitle}</title>
+  <title>{$t('账号激活')} - {$siteTitle}</title>
 </svelte:head>
 
 <div class="flex min-h-screen items-center justify-center px-4" style="background: var(--bg-secondary)">
   <div class="w-full max-w-md">
     <div class="card">
       <div class="mb-4 text-center">
-        <h1 class="text-2xl font-bold">账号激活</h1>
+        <h1 class="text-2xl font-bold">{$t('账号激活')}</h1>
         <p class="mt-1 text-sm" style="color: var(--text-secondary)">{$siteTitle}</p>
       </div>
 
       {#if linking}
-        <p class="py-8 text-center text-sm" style="color: var(--text-secondary)">正在激活…</p>
+        <p class="py-8 text-center text-sm" style="color: var(--text-secondary)">{$t('正在激活…')}</p>
       {:else if linkResult}
         <div class="py-4 text-center">
           <p class="text-lg font-semibold" style="color: {linkResult.success ? '#16a34a' : '#dc2626'}">{linkResult.title}</p>
           <p class="mt-2 text-sm" style="color: var(--text-secondary)">{linkResult.subtitle}</p>
-          <a class="btn btn-primary mt-6" href="/login">去登录</a>
+          <a class="btn btn-primary mt-6" href="/login">{$t('去登录')}</a>
         </div>
       {:else}
         {#if message}
@@ -125,27 +126,27 @@
         {/if}
         <form class="space-y-4" onsubmit={activate}>
           <div>
-            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">激活渠道</label>
+            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('激活渠道')}</label>
             <div class="flex gap-2">
-              <button type="button" class="btn btn-outline flex-1" class:btn-primary={channel === 'mail'} onclick={() => (channel = 'mail')}>邮箱</button>
-              <button type="button" class="btn btn-outline flex-1" class:btn-primary={channel === 'sms'} onclick={() => (channel = 'sms')}>手机</button>
+              <button type="button" class="btn btn-outline flex-1" class:btn-primary={channel === 'mail'} onclick={() => (channel = 'mail')}>{$t('邮箱')}</button>
+              <button type="button" class="btn btn-outline flex-1" class:btn-primary={channel === 'sms'} onclick={() => (channel = 'sms')}>{$t('手机')}</button>
             </div>
           </div>
           <div>
-            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">邮箱或手机号</label>
-            <input class="input" type="text" bind:value={account} placeholder="请输入注册时使用的邮箱或手机号" />
+            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('邮箱或手机号')}</label>
+            <input class="input" type="text" bind:value={account} placeholder={$t('请输入注册时使用的邮箱或手机号')} />
           </div>
           <div>
-            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">验证码</label>
+            <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">{$t('验证码')}</label>
             <div class="flex gap-2">
-              <input class="input flex-1" type="text" bind:value={code} placeholder="请输入验证码" autocomplete="one-time-code" />
+              <input class="input flex-1" type="text" bind:value={code} placeholder={$t('请输入验证码')} autocomplete="one-time-code" />
               <button type="button" class="btn btn-outline whitespace-nowrap" disabled={countdown > 0 || sending} onclick={resend}>
-                {countdown > 0 ? `${countdown}s` : '获取验证码'}
+                {countdown > 0 ? `${countdown}s` : $t('获取验证码')}
               </button>
             </div>
           </div>
-          <button class="btn btn-primary w-full" type="submit" disabled={activating}>{activating ? '激活中...' : '激活账号'}</button>
-          <a class="block text-center text-sm" style="color: var(--primary)" href="/login">返回登录</a>
+          <button class="btn btn-primary w-full" type="submit" disabled={activating}>{activating ? $t('激活中...') : $t('激活账号')}</button>
+          <a class="block text-center text-sm" style="color: var(--primary)" href="/login">{$t('返回登录')}</a>
         </form>
       {/if}
     </div>

@@ -1,14 +1,28 @@
 /**
- * 搜索参数构建。
+ * 搜索参数构建与控件判定。
  *
- * 后端 /meta 下发的 search 字段约定：
- * - kind=keyword：统一关键字框（字段名通常是 q）
- * - kind=range：区间搜索，start 字段名即字段 name，end 为区间结束参数名
- * - 其它：普通条件（枚举 / 布尔 / 文本）
- *
- * 空值（null/undefined/空串/空数组）一律不提交，避免后端把空条件当过滤。
+ * 判定顺序与共享包一致：`lovCode` / `dataSource` → 布尔 / 枚举 / Map → CLR 类型。
+ * 有数据源的整型字段必须渲染下拉，不能落成数值区间。
+ * 区间控件支持共享包预设的 `kind=range`，也兼容后端常见的 `dtStart/dtEnd`、`Start/End`、`Min/Max` 成对字段。
  */
 import type { DataField } from '@newlifex/cube';
+import { resolveWidget } from '@newlifex/cube';
+import { tx } from './i18n.ts';
+
+/** 搜索控件类型 */
+export type SearchControl =
+  | 'keyword'
+  | 'text'
+  | 'number'
+  | 'numberRange'
+  | 'date'
+  | 'dateRange'
+  | 'bool'
+  | 'select'
+  | 'multi'
+  | 'area'
+  | 'lov'
+  | 'lovMulti';
 
 /** 是否关键字字段 */
 export function isKeywordField(field: DataField): boolean {
@@ -16,9 +30,82 @@ export function isKeywordField(field: DataField): boolean {
   return field.kind === 'keyword' || name === 'q' || name === 'keyword';
 }
 
+/** 字段是否带可选数据源 */
+export function hasDataSource(field: DataField): boolean {
+  return !!field.dataSource && Object.keys(field.dataSource).length > 0;
+}
+
+/** 是否多选字段 */
+export function isMultipleField(field: DataField): boolean {
+  const widget = resolveWidget(field).widget;
+  return widget === 'lovMulti' || widget === 'checkbox' || !!field.multiple;
+}
+
+const RANGE_PAIRS: Array<[RegExp, (stem: string) => string]> = [
+  [/(.*)Start$/i, (stem) => `${stem}End`],
+  [/(.*)From$/i, (stem) => `${stem}To`],
+  [/(.*)Begin$/i, (stem) => `${stem}Finish`],
+  [/(.*)Min$/i, (stem) => `${stem}Max`],
+];
+
+/**
+ * 查找区间字段的结束参数名。
+ *
+ * @param field 起始字段
+ * @param fields 全部搜索字段
+ * @returns 结束字段名；非区间返回 undefined
+ */
+export function findRangeEnd(field: DataField, fields: DataField[]): string | undefined {
+  if (field.kind === 'range' && field.end) return field.end;
+  const names = new Set((fields ?? []).map((item) => item.name.toLowerCase()));
+  const name = field.name ?? '';
+  for (const [pattern, build] of RANGE_PAIRS) {
+    const match = pattern.exec(name);
+    if (!match) continue;
+    const candidate = build(match[1]);
+    if (names.has(candidate.toLowerCase())) return candidate;
+  }
+  // 兼容 dtStart/dtEnd 这类大小写不一致的命名
+  if (/^dtstart$/i.test(name) && names.has('dtend')) {
+    return fields.find((item) => item.name.toLowerCase() === 'dtend')!.name;
+  }
+  return undefined;
+}
+
 /** 是否区间字段 */
-export function isRangeField(field: DataField): field is DataField & { end: string } {
-  return field.kind === 'range' && !!field.end;
+export function isRangeField(field: DataField, fields: DataField[] = []): field is DataField & { end: string } {
+  return !!findRangeEnd(field, fields);
+}
+
+/**
+ * 判定搜索控件。
+ *
+ * @param field 字段元数据
+ * @param fields 全部搜索字段（用于识别成对区间）
+ * @returns 控件类型与可选结束字段
+ */
+export function resolveSearchControl(field: DataField, fields: DataField[] = []): { control: SearchControl; end?: string } {
+  const widget = resolveWidget(field).widget;
+  const end = findRangeEnd(field, fields);
+
+  if (isKeywordField(field)) return { control: 'keyword' };
+
+  if (end) {
+    if (widget === 'date' || widget === 'datetime') return { control: 'dateRange', end };
+    if (widget === 'number' || widget === 'mapInput') return { control: 'numberRange', end };
+  }
+
+  if (widget === 'area') return { control: 'area' };
+  if (field.lovCode) {
+    const multiple = widget === 'lovMulti' || !!field.multiple;
+    return { control: multiple ? 'lovMulti' : 'lov', end };
+  }
+  if (hasDataSource(field)) return { control: isMultipleField(field) ? 'multi' : 'select', end };
+  if (widget === 'switch') return { control: 'bool' };
+  if (widget === 'date' || widget === 'datetime') return { control: 'date', end };
+  if (widget === 'number' || widget === 'mapInput') return { control: 'number', end };
+  if (widget === 'select') return { control: isMultipleField(field) ? 'multi' : 'select', end };
+  return { control: 'text', end };
 }
 
 /** 值是否为空（用于剔除空条件） */
@@ -34,47 +121,66 @@ export function isEmptySearchValue(value: unknown): boolean {
  *
  * @param fields 搜索字段元数据
  * @param form 搜索表单模型
- * @returns 请求参数；区间字段同时产出 start/end 两个参数
+ * @returns 请求参数；区间字段同时产出 start/end 两个参数，多值以逗号串提交
  */
 export function buildSearchParams(
   fields: DataField[],
   form: Record<string, unknown>,
 ): Record<string, unknown> {
   const params: Record<string, unknown> = {};
-  const rangeEnds = new Set<string>();
+  const handled = new Set<string>();
 
   for (const field of fields) {
-    if (isRangeField(field)) {
+    if (handled.has(field.name.toLowerCase())) continue;
+    const { control, end } = resolveSearchControl(field, fields);
+    if (end && (control === 'dateRange' || control === 'numberRange')) {
       const start = form[field.name];
-      const end = form[field.end];
-      if (!isEmptySearchValue(start)) params[field.name] = start;
-      if (!isEmptySearchValue(end)) params[field.end] = end;
-      rangeEnds.add(field.end);
+      const endValue = form[end];
+      if (!isEmptySearchValue(start)) params[field.name] = normalizeSearchValue(start);
+      if (!isEmptySearchValue(endValue)) params[end] = normalizeSearchValue(endValue);
+      handled.add(end.toLowerCase());
       continue;
     }
     const value = form[field.name];
     if (isEmptySearchValue(value)) continue;
-    params[field.name] = typeof value === 'string' ? value.trim() : value;
-  }
-
-  // 区间结束值可能未出现在字段列表中（防御性剔除残留空值）
-  for (const key of rangeEnds) {
-    if (isEmptySearchValue(params[key])) delete params[key];
+    params[field.name] = normalizeSearchValue(value);
   }
   return params;
 }
 
+/** 多值统一为逗号串，字符串去空格 */
+function normalizeSearchValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => String(item)).filter(Boolean).join(',');
+  return typeof value === 'string' ? value.trim() : value;
+}
+
 /** 关键字输入占位符 */
 export function searchPlaceholder(field: DataField): string {
-  if (isKeywordField(field)) return '请输入关键字';
+  if (isKeywordField(field)) return tx('请输入关键字');
   const label = field.displayName || field.name;
-  if (field.typeName === 'Boolean') return `请选择${label}`;
-  if (field.dataSource && Object.keys(field.dataSource).length > 0) return `请选择${label}`;
-  if (isRangeField(field)) return `请选择${label}`;
-  return `请输入${label}`;
+  if (field.typeName === 'Boolean') return tx('请选择{0}', label);
+  if (hasDataSource(field) || field.kind === 'range' || field.end) return tx('请选择{0}', label);
+  return tx('请输入{0}', label);
 }
 
 /** 是否有任何搜索条件 */
 export function hasSearchConditions(params: Record<string, unknown>): boolean {
   return Object.keys(params).length > 0;
+}
+
+/** 多值拆分（数组 / 逗号串 / JSON 数组） */
+export function toSearchArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (value === null || value === undefined || value === '') return [];
+  const text = String(value).trim();
+  if (!text) return [];
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) return parsed.map(String);
+    } catch {
+      /* 按逗号串处理 */
+    }
+  }
+  return text.split(',').map((item) => item.trim()).filter(Boolean);
 }

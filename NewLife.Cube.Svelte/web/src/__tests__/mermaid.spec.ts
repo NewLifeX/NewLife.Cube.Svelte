@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeMermaidCode, sanitizeMermaidCode } from '$lib/utils/mermaidRenderer';
+import { normalizeMermaidCode, sanitizeMermaidCode } from '#lib/utils/mermaidRenderer.ts';
 
 describe('Mermaid 规范化与安全过滤', () => {
   it('修复 HTML 实体与伪布局指令', () => {

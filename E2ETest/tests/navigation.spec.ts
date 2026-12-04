@@ -13,39 +13,63 @@ test.describe('导航与布局', () => {
     expect(errors).toEqual([]);
   });
 
+  test('侧栏叶子菜单图标按语义区分', async ({ page }) => {
+    await login(page);
+    const menu = page.locator('nav.side-menu').first();
+    await expect(menu.getByText('系统管理', { exact: true })).toBeVisible();
+    // 展开两个根菜单，叶子项才会渲染
+    await menu.getByRole('button', { name: /系统管理/ }).first().click();
+    await menu.getByRole('button', { name: /魔方管理/ }).first().click();
+
+    const icons = await menu.locator('a.menu-row').evaluateAll((items) =>
+      items.map((el) => {
+        const label = (el.querySelector('.menu-label')?.textContent || el.textContent || '').trim();
+        const name = el.querySelector('svg[data-icon]')?.getAttribute('data-icon') || '';
+        return { label, name };
+      }),
+    );
+
+    expect(icons.length).toBeGreaterThanOrEqual(10);
+    const missing = icons.filter((item) => !item.name).map((item) => item.label);
+    expect(missing, `缺少图标的菜单：${missing.join('、')}`).toEqual([]);
+    const distinct = new Set(icons.map((item) => item.name)).size;
+    expect(distinct).toBeGreaterThanOrEqual(Math.ceil(icons.length / 2));
+  });
+
   test('Ctrl+K 菜单搜索可按名称定位并跳转', async ({ page }) => {
     await login(page);
     await page.keyboard.press('Control+k');
-    const dialog = page.getByRole('dialog', { name: '菜单搜索' });
+    const dialog = page.getByRole('dialog', { name: '搜索菜单' });
     await expect(dialog).toBeVisible();
 
-    await page.getByTestId('menu-search-input').fill('学生');
+    await page.getByTestId('menu-search-input').fill('用户');
     const results = page.getByTestId('menu-search-results');
-    await expect(results.getByRole('button', { name: /学生/ })).toBeVisible();
-    await page.keyboard.press('Enter');
-    await page.waitForURL('**/School/Student');
+    const target = results.locator('button[data-menu-url="/Admin/User"]');
+    await expect(target).toBeVisible();
+    await target.click();
+    await page.waitForURL('**/Admin/User');
     await expect(page.getByTestId('data-table')).toBeVisible();
   });
 
   test('点击搜索按钮同样打开菜单搜索', async ({ page }) => {
     await login(page);
     await page.getByTestId('menu-search-trigger').click();
-    await expect(page.getByRole('dialog', { name: '菜单搜索' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '搜索菜单' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: '菜单搜索' })).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: '搜索菜单' })).toHaveCount(0);
   });
 
   test('多标签页累积、关闭与关闭全部', async ({ page }) => {
     await login(page);
-    await page.goto('/School/Class');
+    await page.goto('/Admin/User');
     await expect(page.getByTestId('data-table')).toBeVisible();
-    await page.goto('/School/Student');
+    await page.goto('/Admin/Role');
     await expect(page.getByTestId('data-table')).toBeVisible();
 
     const strip = page.getByTestId('tab-strip');
     await expect(strip).toBeVisible();
-    await expect(strip.getByRole('button', { name: '班级' })).toBeVisible();
-    await expect(strip.getByRole('button', { name: '学生' })).toBeVisible();
+    await expect(strip.getByRole('button', { name: '用户' })).toBeVisible();
+    await expect(strip.getByRole('button', { name: '角色' })).toBeVisible();
 
     await strip.getByRole('button', { name: '关闭全部' }).click();
     await page.waitForURL((url) => url.pathname === '/');
@@ -100,9 +124,9 @@ test.describe('导航与布局', () => {
   test('用户菜单提供个人资料与安全设置入口', async ({ page }) => {
     await login(page);
     await page.getByTestId('user-menu').click();
-    await expect(page.getByRole('link', { name: '个人资料' })).toBeVisible();
-    await expect(page.getByRole('link', { name: '安全设置' })).toBeVisible();
-    await page.getByRole('link', { name: '个人资料' }).click();
+    await expect(page.getByRole('button', { name: '个人资料' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '安全中心' })).toBeVisible();
+    await page.getByRole('button', { name: '个人资料' }).click();
     await page.waitForURL('**/account/profile');
     await expect(page.getByRole('heading', { name: '个人资料' })).toBeVisible();
   });
