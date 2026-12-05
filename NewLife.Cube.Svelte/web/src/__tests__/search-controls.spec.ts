@@ -13,6 +13,7 @@ const fields = [
   { name: 'dtEnd', typeName: 'DateTime', displayName: '结束' },
   { name: 'AreaId', itemType: 'area', typeName: 'Int32', displayName: '地区' },
   { name: 'Status', lovCode: 'StatusEnum', typeName: 'Int32', displayName: '状态' },
+  { name: 'UserId', itemType: 'user', typeName: 'Int32', displayName: '用户' },
 ] as DataField[];
 
 describe('搜索控件判定', () => {
@@ -34,9 +35,18 @@ describe('搜索控件判定', () => {
     const field = { name: 'Level', typeName: 'Int32', dataSource: { '1': '低', '2': '高' } } as DataField;
     expect(resolveSearchControl(field, [field]).control).toBe('select');
   });
+
+  it('itemType=user 使用远程用户选择，不落成文本或数值输入', () => {
+    const field = { name: 'UserId', itemType: 'user', typeName: 'Int32', displayName: '用户' } as DataField;
+    expect(resolveSearchControl(field, [field])).toEqual({ control: 'user' });
+  });
 });
 
 describe('搜索参数', () => {
+  it('关键字按字段名提交（通常为 q）', () => {
+    expect(buildSearchParams([{ name: 'q', kind: 'keyword' } as DataField], { q: ' 张三 ' })).toEqual({ q: '张三' });
+  });
+
   it('多选数组以逗号串提交，空数组剔除', () => {
     expect(buildSearchParams(fields, { RoleIds: ['1', '2'], Sex: '' })).toEqual({ RoleIds: '1,2' });
   });

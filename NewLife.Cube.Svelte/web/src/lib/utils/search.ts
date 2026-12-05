@@ -20,6 +20,7 @@ export type SearchControl =
   | 'bool'
   | 'select'
   | 'multi'
+  | 'user'
   | 'area'
   | 'lov'
   | 'lovMulti';
@@ -28,6 +29,11 @@ export type SearchControl =
 export function isKeywordField(field: DataField): boolean {
   const name = (field.name ?? '').toLowerCase();
   return field.kind === 'keyword' || name === 'q' || name === 'keyword';
+}
+
+/** 是否大基数关联用户字段（远程模糊选择） */
+export function isUserField(field: DataField): boolean {
+  return (field.itemType ?? '').trim().toLowerCase() === 'user';
 }
 
 /** 字段是否带可选数据源 */
@@ -89,6 +95,9 @@ export function resolveSearchControl(field: DataField, fields: DataField[] = [])
   const end = findRangeEnd(field, fields);
 
   if (isKeywordField(field)) return { control: 'keyword' };
+
+  // 大基数关联（用户等）：远程模糊选择，提交关联编号
+  if (isUserField(field)) return { control: 'user' };
 
   if (end) {
     if (widget === 'date' || widget === 'datetime') return { control: 'dateRange', end };

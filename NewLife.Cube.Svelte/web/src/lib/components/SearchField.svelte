@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * 搜索控件：按共享包判定顺序渲染布尔 / 枚举 / 数据源 / 多选 / 日期区间 / 数值区间 / 地区 / LOV。
+   * 搜索控件：按共享包判定顺序渲染布尔 / 枚举 / 数据源 / 多选 / 用户 / 日期区间 / 数值区间 / 地区 / LOV。
    *
    * 有 `dataSource` 的字段一律下拉；数值区间仅在无数据源且存在成对结束字段时出现。
    */
@@ -8,6 +8,7 @@
   import type { AreaOption, DataField } from '@newlifex/cube';
   import { createAreaCascade, resolveWidget } from '@newlifex/cube';
   import { getApi } from '#lib/api.ts';
+  import UserSearchSelect from '#lib/components/UserSearchSelect.svelte';
   import { t } from '#lib/utils/i18n.ts';
   import { hasDataSource, resolveSearchControl, toSearchArray } from '#lib/utils/search.ts';
 
@@ -123,8 +124,10 @@
   const dateInputType = $derived(widget === 'datetime' ? 'datetime-local' : 'date');
 </script>
 
-<div class="search-field">
-  <label class="search-label" for="search-{field.name}">{$t(label)}</label>
+<div class="search-field" class:search-field-keyword={descriptor.control === 'keyword'}>
+  {#if descriptor.control !== 'keyword'}
+    <label class="search-label" for="search-{field.name}">{$t(label)}</label>
+  {/if}
 
   {#if descriptor.control === 'bool'}
     <select id="search-{field.name}" class="input search-input" bind:value={model[field.name]} data-testid="search-{field.name}">
@@ -193,6 +196,13 @@
       <span class="range-sep">~</span>
       <input class="input search-input" type="number" bind:value={model[descriptor.end ?? '']} onkeydown={enterKey} placeholder="{$t('请输入')}" data-testid="search-{descriptor.end}" />
     </div>
+  {:else if descriptor.control === 'user'}
+    <UserSearchSelect
+      id="search-{field.name}"
+      bind:value={model[field.name]}
+      placeholder={$t('请输入用户名')}
+      testId="search-{field.name}"
+    />
   {:else if descriptor.control === 'area'}
     <div class="area-row">
       {#each areaOptions as levelOptions, level (level)}
@@ -231,6 +241,11 @@
     flex: 1 1 168px;
     flex-direction: column;
     gap: 4px;
+  }
+  .search-field-keyword {
+    min-width: 180px;
+    max-width: 260px;
+    flex: 1 1 220px;
   }
   .search-label {
     font-size: 11px;

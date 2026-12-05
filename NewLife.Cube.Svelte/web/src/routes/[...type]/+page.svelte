@@ -187,6 +187,9 @@
   const hasEnableField = $derived(listFields.some((field) => field.name.toLowerCase() === 'enable'));
   const showFooter = $derived(setting.enableFooter !== false);
   const showSearch = $derived(setting.enableNavbar !== false && searchFields.length > 0);
+  /** 普通条件与关键字项分开：关键字固定放在动作区，紧邻搜索按钮 */
+  const normalSearchFields = $derived(searchFields.filter((field) => !isKeywordField(field)));
+  const keywordSearchFields = $derived(searchFields.filter(isKeywordField));
 
   const displayFields = $derived(applyColumnPrefs(listFields, columnPrefs).filter((field) => field.visible !== false));
 
@@ -270,10 +273,7 @@
   const deleteAllEnabled = $derived(Object.keys(currentQuery()).length > 0);
 
   function searchVisible(fields: DataField[]): DataField[] {
-    if (showAllSearch) return fields;
-    const keyword = fields.filter(isKeywordField);
-    const rest = fields.filter((field) => !isKeywordField(field)).slice(0, 3);
-    return [...keyword, ...rest];
+    return showAllSearch ? fields : fields.slice(0, 3);
   }
 
   function applyAiContext(patch: Parameters<typeof setAiPageContext>[0]) {
@@ -1257,13 +1257,16 @@
   {#if showSearch}
     <div class="card mb-3 p-3">
       <div class="flex flex-wrap items-end gap-3">
-        {#each searchVisible(searchFields) as field (field.name)}
+        {#each searchVisible(normalSearchFields) as field (field.name)}
           <SearchField {field} fields={searchFields} model={searchForm} onEnter={handleSearch} />
         {/each}
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap items-end gap-2">
+          {#each keywordSearchFields as field (field.name)}
+            <SearchField {field} fields={searchFields} model={searchForm} onEnter={handleSearch} />
+          {/each}
           <button class="btn btn-primary btn-sm" onclick={handleSearch} data-testid="search-submit">{$t('搜索')}</button>
           <button class="btn btn-outline btn-sm" onclick={resetSearch} data-testid="search-reset">{$t('重置')}</button>
-          {#if searchFields.length > 4}
+          {#if normalSearchFields.length > 3}
             <button class="btn btn-outline btn-sm" onclick={() => (showAllSearch = !showAllSearch)} data-testid="search-advanced">
               {showAllSearch ? $t('收起') : $t('高级')}
             </button>
