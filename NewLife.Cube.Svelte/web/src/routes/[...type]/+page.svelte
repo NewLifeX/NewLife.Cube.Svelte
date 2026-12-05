@@ -200,13 +200,16 @@
     formFields.filter((field) => isFieldVisible(field, formData) && (isEdit || !field.primaryKey)),
   );
   const formGroups = $derived.by(() => {
-    const map = new Map<string, DataField[]>();
+    // 未分类字段归入默认组并置首，其余分组按首次出现顺序
+    const map = new Map<string, DataField[]>([['', []]]);
     for (const field of visibleFormFields) {
-      const category = field.category || $t('基本信息');
+      const category = field.category?.trim() || '';
       if (!map.has(category)) map.set(category, []);
       map.get(category)!.push(field);
     }
-    return Array.from(map.entries()).map(([category, fields]) => ({ category, fields }));
+    return Array.from(map.entries())
+      .filter(([, fields]) => fields.length > 0)
+      .map(([key, fields]) => ({ key, category: key || $t('基本信息'), fields }));
   });
 
   const detailDisplayFields = $derived(detailFields.length ? detailFields : listFields);
@@ -1572,7 +1575,7 @@
         <div role="alert" class="mx-6 mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-600">{formError}</div>
       {/if}
       <div class="form-dialog-body">
-        {#each formGroups as group (group.category)}
+        {#each formGroups as group (group.key)}
           <section class="form-section">
             {#if formGroups.length > 1}
               <h3 class="form-section-title">{group.category}</h3>
