@@ -32,7 +32,7 @@
   import { buildSearchParams, isKeywordField, resolveSearchControl } from '#lib/utils/search.ts';
   import { buildTreeRows, detectTreeField } from '#lib/utils/tree.ts';
   import { buildSubmitData, errorMessage, formatFieldErrors, isFieldRequired, isFieldVisible, normalizeFieldValue, validateFields } from '#lib/utils/form.ts';
-  import { formatFieldValue, isColorField, isFileField, isImageField, rawFieldValue, resolveFieldLink } from '#lib/utils/format.ts';
+  import { formatFieldValue, formatJsonText, isColorField, isFileField, isImageField, isJsonField, rawFieldValue, resolveFieldLink } from '#lib/utils/format.ts';
   import { findModelKey, readRowId, resolveFieldModelKey } from '#lib/utils/modelField.ts';
   import { registerAiFillTarget } from '#lib/utils/aiFormBridge.ts';
   import { resetAiPageContext, setAiPageContext } from '#lib/utils/aiContext.ts';
@@ -1676,6 +1676,8 @@
                       <span class="inline-block h-3.5 w-3.5 rounded border" style="background: {String(raw)}; border-color: var(--border)"></span>
                       {cellText(detailData, field)}
                     </span>
+                  {:else if isJsonField(field) && raw}
+                    <pre class="max-h-80 overflow-auto rounded border p-2 text-xs whitespace-pre-wrap break-all" style="border-color: var(--border); background: var(--panel, #f5f5f5); font-family: ui-monospace, SFMono-Regular, Menlo, monospace">{formatJsonText(raw)}</pre>
                   {:else}
                     {cellText(detailData, field) || '-'}
                   {/if}

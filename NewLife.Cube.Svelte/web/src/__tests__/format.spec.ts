@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DataField } from '@newlifex/cube';
-import { formatDateTime, formatFieldValue, isColorField, isFileField, isImageField, rawFieldValue, resolveFieldLink, splitMultiValue } from '#lib/utils/format.ts';
+import { formatDateTime, formatFieldValue, formatJsonText, isColorField, isFileField, isImageField, rawFieldValue, resolveFieldLink, splitMultiValue } from '#lib/utils/format.ts';
 
 describe('展示格式化', () => {
   it('日期时间只截断已有格式，不做时区换算', () => {
@@ -16,6 +16,8 @@ describe('展示格式化', () => {
     expect(formatFieldValue({ name: 'Amount', typeName: 'Decimal', scale: 3 } as DataField, 100.5)).toBe('100.500');
     expect(splitMultiValue('["a","b"]')).toEqual(['a', 'b']);
     expect(splitMultiValue('a,b')).toEqual(['a', 'b']);
+    expect(formatJsonText('{"a":1}')).toBe('{\n  "a": 1\n}');
+    expect(formatJsonText('{bad')).toBe('{bad');
   });
 
   it('名称列优先取 valueField', () => {

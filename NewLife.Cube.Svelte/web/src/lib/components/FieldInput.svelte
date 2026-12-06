@@ -173,6 +173,16 @@
     }
   }
 
+  function compactJson() {
+    try {
+      const parsed = JSON.parse(String(value ?? ''));
+      emit(JSON.stringify(parsed));
+      jsonError = '';
+    } catch (error) {
+      jsonError = error instanceof Error ? error.message : $t('校验未通过');
+    }
+  }
+
   function validateJson() {
     if (value === null || value === undefined || String(value).trim() === '') {
       jsonError = '';
@@ -330,6 +340,7 @@
         {jsonError || $t('JSON 文本')}
       </span>
       <button type="button" class="text-[11px] underline" onclick={formatJson}>{$t('格式化')}</button>
+      <button type="button" class="text-[11px] underline" onclick={compactJson}>{$t('压缩')}</button>
     </div>
   </div>
 {:else if isTextarea}

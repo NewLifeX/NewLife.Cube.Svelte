@@ -220,3 +220,20 @@ export function isIconField(field: DataField): boolean {
 export function formatStatValue(field: DataField, value: unknown): string {
   return formatFieldValue(field, value);
 }
+
+/** JSON 字段判定 */
+export function isJsonField(field: DataField): boolean {
+  return (field.itemType ?? '').trim().toLowerCase() === 'json';
+}
+
+/** 格式化 JSON 文本用于只读详情；非法原文原样返回 */
+export function formatJsonText(value: unknown, indent = 2): string {
+  if (value === null || value === undefined) return '';
+  const text = typeof value === 'string' ? value : JSON.stringify(value) ?? '';
+  if (!text.trim()) return '';
+  try {
+    return JSON.stringify(JSON.parse(text), null, Math.max(0, indent)) ?? text;
+  } catch {
+    return text;
+  }
+}
