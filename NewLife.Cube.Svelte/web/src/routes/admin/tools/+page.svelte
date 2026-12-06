@@ -190,7 +190,7 @@
     recordsLoading = true;
     try {
       const data = await getAbsolute<{ items?: NotifyRecord[] }>(
-        `/api/Admin/NotificationSend/Records?pageIndex=0&pageSize=20`,
+        `/api/Admin/NotificationSend/Records?pageIndex=1&pageSize=20`,
       );
       records = data?.items ?? [];
       templates = (await getAbsolute<Array<Record<string, unknown>>>('/api/Admin/NotificationSend/Templates')) ?? [];

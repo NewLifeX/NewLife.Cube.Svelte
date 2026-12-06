@@ -46,8 +46,8 @@ describe('AI 协议工具', () => {
 
   it('查询条件编码为 Base64', () => {
     expect(encodeAiQuery({})).toBe('');
-    const encoded = encodeAiQuery({ Q: '张三', pageIndex: 0, empty: '' });
-    expect(atob(encoded)).toBe('Q=%E5%BC%A0%E4%B8%89&pageIndex=0');
+    const encoded = encodeAiQuery({ Q: '张三', pageIndex: 1, empty: '' });
+    expect(atob(encoded)).toBe('Q=%E5%BC%A0%E4%B8%89&pageIndex=1');
   });
 
   it('逐块解析 SSE，处理跨块缓冲', () => {

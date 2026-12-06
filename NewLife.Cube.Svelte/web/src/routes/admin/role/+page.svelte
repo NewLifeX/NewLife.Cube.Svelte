@@ -90,7 +90,7 @@
 
   async function loadRoles() {
     try {
-      const res = await getApi().page.getList<RoleRow>('/Admin/Role', { pageIndex: 0, pageSize: 1000 });
+      const res = await getApi().page.getList<RoleRow>('/Admin/Role', { pageIndex: 1, pageSize: 1000 });
       roles = (res?.data as RoleRow[]) ?? [];
       const first = roles[0];
       if (first) {
