@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { MenuItem } from '@newlifex/cube';
-  import { leafMenus, menuHref } from '#lib/utils/menu.ts';
+  import { menuHref } from '#lib/utils/menu.ts';
+  import { searchMenuItems } from '#lib/utils/menuSearch.ts';
   import { t } from '#lib/utils/i18n.ts';
 
   interface Props {
@@ -16,25 +17,8 @@
   let activeIndex = $state(0);
   let inputEl: HTMLInputElement | null = $state(null);
 
-  const allLeaves = $derived(leafMenus(menus));
   const rootNames = $derived(new Set(menus.map((item) => item.name)));
-  const results = $derived.by(() => {
-    let text = keyword.trim().toLowerCase();
-    // `~` 只看一级菜单
-    const rootsOnly = text.startsWith('~');
-    if (rootsOnly) text = text.slice(1).trim();
-    const source = rootsOnly ? menus : allLeaves;
-    if (!text) return source.slice(0, 20);
-    return source
-      .filter((item) =>
-        [item.name, item.displayName, item.pinYin, item.initials]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase()
-          .includes(text),
-      )
-      .slice(0, 50);
-  });
+  const results = $derived(searchMenuItems(menus, keyword));
 
   $effect(() => {
     if (open) {
