@@ -31,20 +31,41 @@ export function fallbackExportName(type: string, format: string): string {
   return `${entity}-${stamp}.${EXTENSIONS[format] ?? 'dat'}`;
 }
 
+/** 导出下载的可取消选项 */
+export interface DownloadExportOptions {
+  /** 中止请求；切换租户/离页时可用于取消旧下载 */
+  signal?: AbortSignal;
+  /** 保存文件前的最后校验；返回 false 时不触发下载 */
+  canSave?: () => boolean;
+}
+
 /**
  * 下载导出文件。
  *
  * @param url 导出地址（`api.page.getExportUrl`）
  * @param format 导出格式
  * @param fallbackType 实体路径，用于兜底文件名
+ * @param options 中止信号与保存前校验
  * @returns 实际文件名
  */
-export async function downloadExport(url: string, format: string, fallbackType: string): Promise<string> {
+export async function downloadExport(
+  url: string,
+  format: string,
+  fallbackType: string,
+  options: DownloadExportOptions = {},
+): Promise<string> {
+  const ensureActive = () => {
+    if (options.signal?.aborted || (options.canSave && !options.canSave())) {
+      throw new DOMException('The download was cancelled.', 'AbortError');
+    }
+  };
+  ensureActive();
   const api = getApi();
   const token = api.tokenManager.getToken();
   const response = await fetch(url, {
     method: 'GET',
     credentials: 'include',
+    signal: options.signal,
     headers: {
       ...(token ? { Authorization: token } : {}),
       ...languageHeaders(),
@@ -52,6 +73,7 @@ export async function downloadExport(url: string, format: string, fallbackType: 
     },
   });
 
+  ensureActive();
   if (!response.ok) {
     throw new Error(tx('导出失败（HTTP {0}）', response.status));
   }
@@ -66,7 +88,10 @@ export async function downloadExport(url: string, format: string, fallbackType: 
   }
 
   const blob = await response.blob();
+  ensureActive();
   const name = filenameFromDisposition(disposition) || fallbackExportName(fallbackType, format);
+  // 切换租户后不在本地触发旧租户文件的保存/下载
+  ensureActive();
   saveBlob(blob, name);
   return name;
 }

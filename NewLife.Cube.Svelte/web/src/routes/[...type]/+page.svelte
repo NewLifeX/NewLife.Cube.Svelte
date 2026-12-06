@@ -5,6 +5,7 @@
   import {
     Auth,
     EXPORT_FORMATS,
+    MaxBatchDelete,
     applyFieldPreset,
     getFieldValue,
     getPagePreset,
@@ -20,7 +21,7 @@
   } from '@newlifex/cube';
   import { getApi } from '#lib/api.ts';
   import { siteTitle } from '#lib/stores/app.ts';
-  import { getMenuPermission, user } from '#lib/stores/user.ts';
+  import { getMenuPermission, menus, user } from '#lib/stores/user.ts';
   import { toast } from '#lib/stores/toast.ts';
   import FieldInput from '#lib/components/FieldInput.svelte';
   import ColumnSetting from '#lib/components/ColumnSetting.svelte';
@@ -43,6 +44,17 @@
   import { sanitizeHtml } from '#lib/utils/sanitize.ts';
   import { renderAiMarkdown } from '#lib/utils/aiMarkdown.ts';
   import { t } from '#lib/utils/i18n.ts';
+  import { resolveListPageHeader } from '#lib/utils/menu.ts';
+  import {
+    TenantScope,
+    isTenantUserRoute,
+    readTenantId,
+    runScopedBatches,
+    tenantParams,
+    withTenantId,
+    withTenantScope,
+    type TenantScopeToken,
+  } from '#lib/utils/tenantScope.ts';
 
   /** /meta 下发的页面设置（共享包类型未覆盖树形/开发字段） */
   interface PageSettingExt {
@@ -65,7 +77,42 @@
     hasChildren: boolean;
   }
 
+  /** 危险操作确认前的作用域与数据快照；执行时只认这份快照 */
+  interface PendingDelete {
+    token: TenantScopeToken;
+    id: string | number;
+  }
+
+  interface PendingBatchDelete {
+    token: TenantScopeToken;
+    ids: Array<string | number>;
+  }
+
+  interface PendingDeleteAll {
+    token: TenantScopeToken;
+    query: Record<string, unknown>;
+  }
+  /** 工具栏动作的不可变上下文（作用域、行、选中项、筛选快照） */
+  interface ToolbarActionContext {
+    token: TenantScopeToken;
+    rowKey?: string | number;
+    keys: Array<string | number>;
+    query: Record<string, unknown>;
+  }
+
   const typePath = $derived('/' + ((page.params.type as string) || ''));
+  /** 列表页头：菜单名 + 菜单描述（remark），未命中时不渲染 */
+  const pageHeader = $derived(resolveListPageHeader($menus, typePath));
+  /** 仅租户成员列表入口 /Admin/TenantUser?tenantId={Id} 启用路由租户作用域 */
+  const tenantScoped = $derived(isTenantUserRoute(typePath));
+  const tenantId = $derived(tenantScoped ? readTenantId(page.url) : 0);
+  /** 租户 + 路由作用域代数；切换后旧请求与旧确认自动失效 */
+  const tenantScope = new TenantScope();
+  /** 列表/详情请求序号，防止筛选、分页、排序乱序返回互相覆盖 */
+  let listRequestSeq = 0;
+  let chartRequestSeq = 0;
+  let detailRequestSeq = 0;
+  let formDetailRequestSeq = 0;
   const perms = $derived(getMenuPermission(typePath));
   const isSystemAdmin = $derived(!!$user?.isSystemAdmin);
 
@@ -129,6 +176,14 @@
   let pendingToolbar: ToolbarItem | null = $state(null);
   let pendingRowKey: string | number | null = $state(null);
   let actionInput: HTMLInputElement | null = $state(null);
+  /** 危险操作确认快照：执行时只认快照中的租户、筛选与选中项 */
+  let pendingDelete = $state<PendingDelete | null>(null);
+  let pendingBatchDelete = $state<PendingBatchDelete | null>(null);
+  let pendingDeleteAll = $state<PendingDeleteAll | null>(null);
+  let pendingToolbarToken: TenantScopeToken | null = null;
+  let pendingToolbarKeys: Array<string | number> = [];
+  let pendingToolbarQuery: Record<string, unknown> = {};
+  let pendingDevelopToken: TenantScopeToken | null = null;
 
   // 配置页
   let configMode = $state(false);
@@ -144,6 +199,8 @@
   let deleteAllKeyword = $state('');
   let deletingAll = $state(false);
   let exporting = $state(false);
+  /** 当前导出请求的中止器；切换租户/离页时中止，避免下载旧租户文件 */
+  let exportAbort: AbortController | null = null;
   let importResult = $state<{
     show: boolean;
     name: string;
@@ -269,11 +326,30 @@
     return readRowId(row) ?? (getFieldValue(row, pkField) as string | number | undefined);
   }
 
-  function currentQuery(): Record<string, unknown> {
+  /** 业务筛选：搜索表单产出的条件，尚未合并路由租户值 */
+  function businessQuery(): Record<string, unknown> {
     return buildSearchParams(searchFields, searchForm);
   }
 
-  const deleteAllEnabled = $derived(Object.keys(currentQuery()).length > 0);
+  /** 列表/搜索/导出请求参数：合并唯一路由租户值，并过滤 TenantId 大小写变体 */
+  function currentQuery(): Record<string, unknown> {
+    const params = businessQuery();
+    // 只有租户入口才覆盖 tenantId；普通实体页的 TenantId 搜索条件保持原样
+    return tenantId > 0 ? withTenantId(params, tenantId) : params;
+  }
+
+  /**
+   * 删除全部只把业务筛选当作删除条件。
+   * 租户值仅作为路由作用域附加，不能单独构成“有查询条件”而放行整租户删除。
+   */
+  function deleteAllBusinessQuery(): Record<string, unknown> {
+    const params = businessQuery();
+    return tenantId > 0 ? withTenantId(params, 0) : params;
+  }
+
+  const deleteAllEnabled = $derived(Object.keys(deleteAllBusinessQuery()).length > 0);
+  /** 删除全部确认框使用打开时快照，展示与执行都只认快照 */
+  const pendingDeleteAllCount = $derived(pendingDeleteAll ? Object.keys(pendingDeleteAll.query).length : 0);
 
   function searchVisible(fields: DataField[]): DataField[] {
     return showAllSearch ? fields : fields.slice(0, 3);
@@ -285,12 +361,15 @@
 
   // ── 元数据 ──
   async function loadMeta() {
+    const token = tenantScope.snapshot();
     initializing = true;
     metaError = '';
     configMode = false;
     dataError = '';
     try {
-      const res = await getApi().page.getPage(typePath);
+      // 租户页的字段元数据可能随租户变化（例如隐藏租户字段），强制刷新，避免复用上一租户缓存
+      const res = await getApi().page.getPage(token.route, token.tenantId > 0 ? { refresh: true } : undefined);
+      if (!tenantScope.isCurrent(token)) return;
       const meta = res?.data as Record<string, any> | undefined;
       if (!meta) {
         metaError = $t('页面元数据不可用，当前皮肤暂不支持该页面');
@@ -303,7 +382,7 @@
         configTitle = meta.entity?.displayName || meta.entity?.name || $t('系统配置');
         setting = (meta.setting ?? {}) as PageSettingExt;
         applyAiContext({ page: 'form', mode: 'edit', id: 0 });
-        await loadConfigData();
+        await loadConfigData(token);
         return;
       }
       if (!Array.isArray(meta.list)) {
@@ -319,11 +398,14 @@
       addFields = meta.addForm ?? meta.editForm ?? [];
       editFields = meta.editForm ?? meta.addForm ?? [];
       detailFields = meta.detail ?? [];
-      searchFields = meta.search ?? [];
+      // 租户上下文由 URL 固定，搜索表单里不再暴露可编辑的 TenantId，避免与作用域参数打架
+      searchFields = token.tenantId > 0
+        ? (meta.search ?? []).filter((field: DataField) => (field.name ?? '').toLowerCase() !== 'tenantid')
+        : meta.search ?? [];
       toolbarItems = (meta.toolbar ?? []) as ToolbarItem[];
 
       // 页面呈现配置：注册表优先，其次 /meta.ui.preset
-      const preset = getPagePreset(typePath) ?? ((meta.ui as { preset?: PagePreset } | undefined)?.preset ?? null);
+      const preset = getPagePreset(token.route) ?? ((meta.ui as { preset?: PagePreset } | undefined)?.preset ?? null);
       if (preset) {
         if (preset.setting) setting = { ...setting, ...preset.setting };
         listFields = applyFieldPreset(listFields, preset.list);
@@ -335,18 +417,19 @@
 
       const presetTree = preset?.treeBy;
       const treeEnabled = metaSetting.tree || !!presetTree;
-      columnPrefs = loadColumnPrefs(typePath);
+      columnPrefs = loadColumnPrefs(token.route);
       treeField = treeEnabled && presetTree !== false ? detectTreeField(listFields, pkField) : undefined;
       if (treeField) {
         expanded = new Set(collectExpandableKeys());
         pageSize = 1000;
       }
       resetAiPageContext();
-      await Promise.all([loadData(), loadChartData()]);
+      await Promise.all([loadData(token), loadChartData(token)]);
     } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
       metaError = $t('页面元数据加载失败：{0}', errorMessage(e));
     } finally {
-      initializing = false;
+      if (tenantScope.isCurrent(token)) initializing = false;
     }
   }
 
@@ -366,50 +449,59 @@
   }
 
   // ── 数据 ──
-  async function loadData() {
-    if (configMode) return;
+  async function loadData(token: TenantScopeToken = tenantScope.snapshot()) {
+    if (configMode || !tenantScope.isCurrent(token)) return;
+    const seq = ++listRequestSeq;
     loading = true;
     dataError = '';
     selectedIds = new Set();
     try {
-      const params: Record<string, unknown> = { pageIndex: pageIndex - 1, pageSize };
+      // 后端 Pager.PageIndex 从 1 开始、默认 1；直接发送 UI 页码，不再减 1。
+      const params: Record<string, unknown> = { pageIndex, pageSize };
       if (sortField && !treeField) {
         params.sort = sortField;
         params.desc = sortDesc;
       }
       Object.assign(params, currentQuery());
-      const res = await getApi().page.getList(typePath, params);
+      // 作用域快照优先：即使 URL 在等待期间变化，也不会把请求带到新租户
+      const res = await getApi().page.getList(token.route, withTenantScope(params, token));
+      if (seq !== listRequestSeq || !tenantScope.isCurrent(token)) return;
       data = (res?.data as any[]) ?? [];
       statData = (res as any)?.stat ?? null;
       total = (res as any)?.page?.totalCount ?? (treeField ? data.length : 0);
       if (treeField) expanded = new Set(collectExpandableKeys());
       applyAiContext({ page: 'list', mode: 'add', id: 0 });
     } catch (e: any) {
+      if (seq !== listRequestSeq || !tenantScope.isCurrent(token)) return;
       data = [];
       statData = null;
       total = 0;
       dataError = e?.response?.status === 403 ? $t('没有查看权限') : errorMessage(e, $t('数据加载失败'));
     } finally {
-      loading = false;
+      if (seq === listRequestSeq && tenantScope.isCurrent(token)) loading = false;
     }
   }
 
-  async function loadChartData() {
-    if (configMode) return;
+  async function loadChartData(token: TenantScopeToken = tenantScope.snapshot()) {
+    if (configMode || !tenantScope.isCurrent(token)) return;
+    const seq = ++chartRequestSeq;
     try {
-      const res = await getApi().page.getChartData(typePath);
-      chartList = Array.isArray(res?.data) ? (res?.data as Record<string, unknown>[]) : [];
+      const res = await getApi().page.getAction(token.route, 'charts', tenantParams(token));
+      if (seq !== chartRequestSeq || !tenantScope.isCurrent(token)) return;
+      chartList = Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
     } catch {
-      chartList = [];
+      if (seq === chartRequestSeq && tenantScope.isCurrent(token)) chartList = [];
     }
   }
 
   // ── 配置页 ──
-  async function loadConfigData() {
+  async function loadConfigData(token: TenantScopeToken = tenantScope.snapshot()) {
+    if (!tenantScope.isCurrent(token)) return;
     configLoading = true;
     configError = '';
     try {
-      const res = await getApi().page.getList(typePath, {});
+      const res = await getApi().page.getList(token.route, tenantParams(token));
+      if (!tenantScope.isCurrent(token)) return;
       const raw = res?.data;
       const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
       const next: Record<string, any> = {};
@@ -419,13 +511,18 @@
       }
       configData = next;
     } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
       configError = errorMessage(e, $t('配置加载失败'));
     } finally {
-      configLoading = false;
+      if (tenantScope.isCurrent(token)) configLoading = false;
     }
   }
 
   async function saveConfig() {
+    const token = tenantScope.snapshot();
+    if (!tenantScope.isCurrent(token)) {
+      return;
+    }
     configSaving = true;
     configError = '';
     try {
@@ -434,14 +531,16 @@
         const key = resolveModelKey(field, configData);
         if (key in configData) payload[field.mapField || field.name] = normalizeFieldValue(field, configData[key]);
       }
-      await getApi().client.put(typePath, payload);
+      await getApi().client.put(token.route, payload);
+      if (!tenantScope.isCurrent(token)) return;
       toast.success($t('保存成功'));
-      await loadConfigData();
+      await loadConfigData(token);
     } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
       configError = errorMessage(e, $t('保存失败'));
       toast.error(configError);
     } finally {
-      configSaving = false;
+      if (tenantScope.isCurrent(token)) configSaving = false;
     }
   }
 
@@ -557,6 +656,8 @@
   }
 
   async function openEdit(row: Record<string, unknown>) {
+    const token = tenantScope.snapshot();
+    const seq = ++formDetailRequestSeq;
     isEdit = true;
     clearForm();
     const id = rowKeyOf(row);
@@ -576,7 +677,9 @@
     applyAiContext({ page: 'form', mode: 'edit', id: id ?? 0 });
     if (id == null) return;
     try {
-      const res = await getApi().page.getDetail(typePath, id);
+      const res = await getApi().page.getDetail(token.route, id, tenantParams(token));
+      // 换租户、换记录或关闭弹窗后，旧详情的延迟响应不再覆盖当前表单
+      if (!tenantScope.isCurrent(token) || seq !== formDetailRequestSeq || !showForm) return;
       if (res?.data) {
         for (const field of formFields) {
           const sourceKey = resolveModelKey(field, res.data);
@@ -608,13 +711,17 @@
   }
 
   async function openDetail(row: Record<string, unknown>) {
+    const token = tenantScope.snapshot();
+    const seq = ++detailRequestSeq;
     detailData = { ...row };
     showDetail = true;
     const id = rowKeyOf(row);
     applyAiContext({ page: 'detail', mode: 'edit', id: id ?? 0 });
     if (id == null) return;
     try {
-      const res = await getApi().page.getDetail(typePath, id);
+      const res = await getApi().page.getDetail(token.route, id, tenantParams(token));
+      // 换租户、换记录或关闭弹窗后，旧详情的延迟响应不得写入当前详情
+      if (!tenantScope.isCurrent(token) || seq !== detailRequestSeq || !showDetail) return;
       if (res?.data) detailData = { ...detailData, ...(res.data as Record<string, any>) };
     } catch {
       /* 详情接口失败时保留行数据 */
@@ -654,7 +761,9 @@
   }
 
   function closeDetail() {
+    detailRequestSeq++;
     showDetail = false;
+    detailData = {};
     applyAiContext({ page: 'list', mode: 'add', id: 0 });
   }
 
@@ -665,6 +774,10 @@
   }
 
   async function handleSave() {
+    const token = tenantScope.snapshot();
+    if (!tenantScope.isCurrent(token)) {
+      return;
+    }
     formError = '';
     formErrors = {};
     const errors = validateFields(formFields, formData);
@@ -676,13 +789,15 @@
     submitting = true;
     try {
       const payload = buildSubmitData(formFields, formData, pkField, isEdit);
-      if (isEdit) await getApi().page.update(typePath, payload);
-      else await getApi().page.add(typePath, payload);
+      if (isEdit) await getApi().page.update(token.route, payload);
+      else await getApi().page.add(token.route, payload);
+      if (!tenantScope.isCurrent(token)) return;
       toast.success(isEdit ? $t('编辑成功') : $t('新增成功'));
       showForm = false;
       applyAiContext({ page: 'list', mode: 'add', id: 0 });
-      await loadData();
+      await loadData(token);
     } catch (e: any) {
+      if (!tenantScope.isCurrent(token)) return;
       const fieldErrors = e?.fieldErrors as Array<{ field: string; message: string }> | undefined;
       if (fieldErrors?.length) {
         for (const item of fieldErrors) formErrors[item.field] = item.message;
@@ -690,7 +805,7 @@
       formError = errorMessage(e, $t('操作失败'));
       toast.error(formError);
     } finally {
-      submitting = false;
+      if (tenantScope.isCurrent(token)) submitting = false;
     }
   }
 
@@ -700,116 +815,203 @@
   );
 
   function confirmDelete(row: Record<string, unknown>) {
-    deleteTargetId = rowKeyOf(row) ?? null;
+    const id = rowKeyOf(row);
+    if (id == null) return;
+    // 确认前快照租户作用域与目标行；确认后只认这份快照
+    pendingDelete = { token: tenantScope.snapshot(), id };
+    deleteTargetId = id;
     showDeleteConfirm = true;
   }
 
   async function handleDelete() {
-    if (deleteTargetId == null) return;
+    const snapshot = pendingDelete;
+    if (!snapshot) return;
+    if (!tenantScope.isCurrent(snapshot.token)) {
+      return;
+    }
     try {
-      await getApi().page.remove(typePath, deleteTargetId);
+      await getApi().client.request({
+        url: `${snapshot.token.route}/${encodeURIComponent(String(snapshot.id))}`,
+        method: 'delete',
+        params: tenantParams(snapshot.token),
+      });
+      if (!tenantScope.isCurrent(snapshot.token)) return;
       toast.success($t('删除成功'));
       showDeleteConfirm = false;
       deleteTargetId = null;
-      await loadData();
+      pendingDelete = null;
+      await loadData(snapshot.token);
     } catch (e) {
+      if (!tenantScope.isCurrent(snapshot.token)) return;
       toast.error(errorMessage(e, $t('删除失败')));
     }
   }
 
   async function handleRestore(row: Record<string, unknown>) {
+    const token = tenantScope.snapshot();
     const id = rowKeyOf(row);
-    if (id == null) return;
+    if (id == null || !tenantScope.isCurrent(token)) return;
     try {
-      await getApi().page.restore(typePath, id);
+      await getApi().client.request({
+        url: `${token.route}/${encodeURIComponent(String(id))}`,
+        method: 'delete',
+        params: withTenantScope({ restore: true }, token),
+      });
+      if (!tenantScope.isCurrent(token)) return;
       toast.success($t('恢复成功'));
-      await loadData();
+      await loadData(token);
     } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
       toast.error(errorMessage(e, $t('恢复失败')));
     }
   }
 
-  async function handleBatchDelete() {
+  /** 打开批量删除确认：快照当前选中项与租户作用域 */
+  function openBatchDeleteConfirm() {
     if (selectedIds.size === 0) return;
+    pendingBatchDelete = { token: tenantScope.snapshot(), ids: [...selectedIds] };
+    showBatchConfirm = true;
+  }
+
+  async function handleBatchDelete() {
+    const snapshot = pendingBatchDelete;
+    if (!snapshot || snapshot.ids.length === 0) return;
+    if (!tenantScope.isCurrent(snapshot.token)) {
+      return;
+    }
     try {
-      await getApi().page.deleteSelect(typePath, [...selectedIds]);
+      // 每一批发送前都重新校验作用域；中途换租户会立即停止，剩余批次不再转发
+      const status = await runScopedBatches(tenantScope, snapshot.token, snapshot.ids, MaxBatchDelete, async (batch, token) => {
+        await getApi().client.request({
+          url: token.route,
+          method: 'delete',
+          params: withTenantScope({ ids: batch.join(',') }, token),
+        });
+      });
+      if (status !== 'completed' || !tenantScope.isCurrent(snapshot.token)) {
+        return;
+      }
       toast.success($t('批量删除成功'));
       selectedIds = new Set();
       showBatchConfirm = false;
-      await loadData();
+      pendingBatchDelete = null;
+      await loadData(snapshot.token);
     } catch (e) {
+      if (!tenantScope.isCurrent(snapshot.token)) return;
       toast.error(errorMessage(e, $t('批量删除失败')));
     }
   }
 
   /** 批量启用/停用：POST {type}/enableSelect|disableSelect，keys 逗号分隔 */
   async function setSelectedEnabled(enable: boolean) {
-    if (selectedIds.size === 0) return;
+    const token = tenantScope.snapshot();
+    const ids = [...selectedIds];
+    if (ids.length === 0 || !tenantScope.isCurrent(token)) return;
     try {
-      await getApi().client.post(`${typePath}/${enable ? 'enableSelect' : 'disableSelect'}`, {
-        keys: [...selectedIds].join(','),
+      const status = await runScopedBatches(tenantScope, token, ids, MaxBatchDelete, async (batch, scoped) => {
+        await getApi().client.post(
+          `${scoped.route}/${enable ? 'enableSelect' : 'disableSelect'}`,
+          { keys: batch.join(',') },
+          { params: tenantParams(scoped) },
+        );
       });
+      if (status !== 'completed' || !tenantScope.isCurrent(token)) {
+        return;
+      }
       toast.success(enable ? $t('批量启用成功') : $t('批量停用成功'));
       selectedIds = new Set();
-      await loadData();
+      await loadData(token);
     } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
       toast.error(errorMessage(e, $t('操作失败')));
     }
   }
 
   // ── 删除全部：按当前查询条件，无条件下禁用 ──
   function openDeleteAll() {
+    // 确认前快照筛选条件；确认后即使表单/筛选变化，也只删除快照对应的数据
+    pendingDeleteAll = { token: tenantScope.snapshot(), query: deleteAllBusinessQuery() };
     deleteAllKeyword = '';
     showDeleteAll = true;
   }
 
   async function handleDeleteAll() {
     if (deletingAll) return;
-    const params = currentQuery();
-    if (Object.keys(params).length === 0) {
+    const snapshot = pendingDeleteAll;
+    if (!snapshot || Object.keys(snapshot.query).length === 0) {
       toast.warning($t('请先设置查询条件，再删除全部'));
+      return;
+    }
+    if (!tenantScope.isCurrent(snapshot.token)) {
       return;
     }
     deletingAll = true;
     try {
-      await getApi().page.deleteAll(typePath, params);
+      await getApi().client.request({
+        url: snapshot.token.route,
+        method: 'delete',
+        params: withTenantScope(snapshot.query, snapshot.token),
+      });
+      if (!tenantScope.isCurrent(snapshot.token)) return;
       toast.success($t('已按当前条件删除全部数据'));
       showDeleteAll = false;
       deleteAllKeyword = '';
+      pendingDeleteAll = null;
       selectedIds = new Set();
-      await loadData();
+      await loadData(snapshot.token);
     } catch (e) {
+      if (!tenantScope.isCurrent(snapshot.token)) return;
       toast.error(errorMessage(e, $t('删除全部失败')));
     } finally {
-      deletingAll = false;
+      if (tenantScope.isCurrent(snapshot.token)) deletingAll = false;
     }
   }
 
   // ── 导出 / 导入 / 开发 / 自定义工具栏 ──
   async function handleExport(format: string) {
     if (!format || exporting) return;
+    const token = tenantScope.snapshot();
+    if (!tenantScope.isCurrent(token)) {
+      return;
+    }
+    const controller = new AbortController();
+    exportAbort = controller;
     exporting = true;
     try {
-      // 共享包对带前导斜杠的实体路径会拼出 //Admin/User/export（协议相对地址），折叠成单斜杠
-      const base = getApi().page.getExportUrl(typePath, format).replace(/^\/\//, '/');
-      // 补充当前查询条件，导出结果与列表保持一致
+      // 共享包 getExportUrl 会自行补 /api；实体路径不能带前导斜杠，否则拼出 //Admin/... 被当成协议相对地址
+      const exportType = token.route.replace(/^\/+/, '');
+      const base = getApi().page.getExportUrl(exportType, format).replace(/^\/\//, '/');
+      // 补充当前查询条件，导出结果与列表保持一致；tenantId 来自作用域快照
       const params = new URLSearchParams();
-      for (const [key, value] of Object.entries(currentQuery())) {
+      for (const [key, value] of Object.entries(withTenantScope(currentQuery(), token))) {
         if (value === null || value === undefined || value === '') continue;
         params.append(key, String(value));
       }
       const query = params.toString();
       const url = query ? `${base}${base.includes('?') ? '&' : '?'}${query}` : base;
-      const name = await downloadExport(url, format, typePath);
+      // 下载完成前再次校验作用域；切换租户会 abort 请求且禁止触发本地保存
+      const name = await downloadExport(url, format, token.route, {
+        signal: controller.signal,
+        canSave: () => tenantScope.isCurrent(token),
+      });
+      if (!tenantScope.isCurrent(token) || controller.signal.aborted) return;
       toast.success(`${$t('导出')}：${name}`);
     } catch (e) {
+      if (!tenantScope.isCurrent(token) || controller.signal.aborted) return;
       toast.error(errorMessage(e, $t('导出失败')));
     } finally {
-      exporting = false;
+      if (exportAbort === controller) {
+        exportAbort = null;
+        if (tenantScope.isCurrent(token)) exporting = false;
+      }
     }
   }
 
   async function handleImport(event: Event) {
+    const token = tenantScope.snapshot();
+    if (!tenantScope.isCurrent(token)) {
+      return;
+    }
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
@@ -832,7 +1034,8 @@
       return;
     }
     try {
-      const res = await getApi().page.importFile(typePath, file);
+      const res = await getApi().page.importFile(token.route, file);
+      if (!tenantScope.isCurrent(token)) return;
       const report = normalizeImportReport(res);
       const ok = !report.failedAll && !report.failed && !report.invalid;
       importResult = {
@@ -849,8 +1052,9 @@
       };
       if (ok) toast.success(importResult.message);
       else toast.warning(`${$t('导入完成')}：${$t('成功')} ${report.success} · ${$t('无效')} ${report.invalid} · ${$t('失败')} ${report.failed}`);
-      await loadData();
+      await loadData(token);
     } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
       const response = (e as { response?: unknown })?.response;
       const report = normalizeImportReport(response ?? { code: 1, message: errorMessage(e, $t('导入失败')) });
       importResult = {
@@ -865,7 +1069,7 @@
         failed: report.failed,
         errors: report.errors,
       };
-      if (report.success) await loadData();
+      if (report.success) await loadData(token);
       toast.error(importResult.message || $t('导入失败'));
     }
   }
@@ -886,17 +1090,27 @@
 
   function askDevelop(action: string) {
     developAction = action;
+    pendingDevelopToken = tenantScope.snapshot();
     showDevelopConfirm = true;
   }
 
   async function runDevelop() {
-    if (!developAction) return;
+    const token = pendingDevelopToken;
+    if (!developAction || !token) return;
+    if (!tenantScope.isCurrent(token)) {
+      return;
+    }
     try {
-      const res = await getApi().client.get(`${typePath}/Develop`, { params: { act: developAction } });
+      const res = await getApi().client.get(`${token.route}/Develop`, {
+        params: withTenantScope({ act: developAction }, token),
+      });
+      if (!tenantScope.isCurrent(token)) return;
       toast.success((res?.data as { message?: string } | undefined)?.message || $t('操作成功'));
       showDevelopConfirm = false;
-      if (developAction !== 'Backup') await loadData();
+      pendingDevelopToken = null;
+      if (developAction !== 'Backup') await loadData(token);
     } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
       toast.error(errorMessage(e, $t('操作失败')));
     }
   }
@@ -917,8 +1131,14 @@
     export: () => handleExport('Excel'),
   };
 
+  /** 收集当前工具栏动作的不可变上下文 */
+  function toolbarContext(rowKey?: string | number): ToolbarActionContext {
+    return { token: tenantScope.snapshot(), rowKey, keys: [...selectedIds], query: currentQuery() };
+  }
+
   function runToolbarItem(item: ToolbarItem, rowKey?: string | number) {
-    if (item.requiresSelection && selectedIds.size === 0 && rowKey === undefined) {
+    const context = toolbarContext(rowKey);
+    if (item.requiresSelection && context.keys.length === 0 && rowKey === undefined) {
       toast.warning($t('请先选择数据'));
       return;
     }
@@ -926,16 +1146,35 @@
       pendingToolbar = item;
       showToolbarConfirm = true;
       pendingRowKey = rowKey ?? null;
+      pendingToolbarToken = context.token;
+      pendingToolbarKeys = context.keys;
+      pendingToolbarQuery = context.query;
       return;
     }
-    void execToolbarItem(item, rowKey);
+    void execToolbarItem(item, context);
   }
 
-  async function execToolbarItem(item: ToolbarItem, rowKey?: string | number) {
+  /** 执行确认过的工具栏动作；只认确认时快照的租户、选中项与筛选 */
+  function executePendingToolbar() {
+    const item = pendingToolbar;
+    const token = pendingToolbarToken;
+    if (!item || !token) return;
+    void execToolbarItem(item, {
+      token,
+      rowKey: pendingRowKey ?? undefined,
+      keys: pendingToolbarKeys,
+      query: pendingToolbarQuery,
+    });
+  }
+
+  async function execToolbarItem(item: ToolbarItem, context: ToolbarActionContext = toolbarContext()) {
+    if (!tenantScope.isCurrent(context.token)) {
+      return;
+    }
     const kind = toolbarKind(item);
     if (kind === 'link') {
       const url = item.url ?? '';
-      const query = item.appendQuery ? new URLSearchParams(currentQuery() as never).toString() : '';
+      const query = item.appendQuery ? new URLSearchParams(withTenantScope(context.query, context.token) as never).toString() : '';
       const target = url + (query ? (url.includes('?') ? '&' : '?') + query : '');
       window.open(target, item.target || '_self');
       return;
@@ -951,6 +1190,9 @@
     }
     if (kind === 'upload') {
       pendingToolbar = item;
+      pendingToolbarToken = context.token;
+      pendingToolbarKeys = context.keys;
+      pendingToolbarQuery = context.query;
       if (item.accept) actionInput?.setAttribute('accept', item.accept);
       else actionInput?.removeAttribute('accept');
       actionInput?.click();
@@ -958,25 +1200,33 @@
     }
     const params: Record<string, unknown> = {};
     for (const name of item.include ?? []) {
-      if (name.toLowerCase() === 'keys') params.keys = rowKey !== undefined ? String(rowKey) : [...selectedIds].join(',');
-      else params[name] = (searchForm as Record<string, unknown>)[name] ?? currentQuery()[name];
+      if (name.toLowerCase() === 'keys') params.keys = context.rowKey !== undefined ? String(context.rowKey) : context.keys.join(',');
+      else params[name] = (searchForm as Record<string, unknown>)[name] ?? context.query[name];
     }
     const method = (item.method || 'GET').toUpperCase();
+    const scopedParams = withTenantScope(params, context.token);
     try {
       await getApi().client.request({
-        url: `${typePath}/${item.action}`,
+        url: `${context.token.route}/${item.action}`,
         method,
-        params: method === 'GET' ? params : undefined,
-        data: method === 'GET' ? undefined : params,
+        params: method === 'GET' ? scopedParams : tenantParams(context.token),
+        data: method === 'GET' ? undefined : scopedParams,
       });
+      if (!tenantScope.isCurrent(context.token)) return;
       toast.success($t('操作成功'));
-      await loadData();
+      await loadData(context.token);
     } catch (e) {
+      if (!tenantScope.isCurrent(context.token)) return;
       toast.error(errorMessage(e, $t('操作失败')));
     } finally {
-      showToolbarConfirm = false;
-      pendingToolbar = null;
-      pendingRowKey = null;
+      if (tenantScope.isCurrent(context.token)) {
+        showToolbarConfirm = false;
+        pendingToolbar = null;
+        pendingRowKey = null;
+        pendingToolbarToken = null;
+        pendingToolbarKeys = [];
+        pendingToolbarQuery = {};
+      }
     }
   }
 
@@ -985,20 +1235,28 @@
     const file = input.files?.[0];
     input.value = '';
     const item = pendingToolbar;
+    const token = pendingToolbarToken;
     pendingToolbar = null;
-    if (!file || !item) return;
+    pendingToolbarToken = null;
+    if (!file || !item || !token) return;
+    if (!tenantScope.isCurrent(token)) {
+      return;
+    }
     const body = new FormData();
     body.append('file', file);
     try {
       await getApi().client.request({
-        url: `${typePath}/${item.action}`,
+        url: `${token.route}/${item.action}`,
         method: 'POST',
         data: body,
+        params: tenantParams(token),
         headers: { 'Content-Type': 'multipart/form-data' },
       });
+      if (!tenantScope.isCurrent(token)) return;
       toast.success($t('上传成功'));
-      await loadData();
+      await loadData(token);
     } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
       toast.error(errorMessage(e, $t('上传失败')));
     }
   }
@@ -1166,9 +1424,65 @@
 
   let unregisterAiFill: (() => void) | null = null;
 
+  /** 作废列表/图表/详情的在途请求序号 */
+  function invalidatePendingRequests() {
+    listRequestSeq++;
+    chartRequestSeq++;
+    detailRequestSeq++;
+    formDetailRequestSeq++;
+  }
+
+  /** 进入新租户时关闭所有旧弹窗，清空旧确认快照与选中项 */
+  function closeScopedOverlays() {
+    showForm = false;
+    showDetail = false;
+    showDeleteConfirm = false;
+    showBatchConfirm = false;
+    showDeleteAll = false;
+    showDevelopConfirm = false;
+    showToolbarConfirm = false;
+    showUnsavedConfirm = false;
+    showDevelopMenu = false;
+    rowMenuKey = null;
+    deleteTargetId = null;
+    pendingDelete = null;
+    pendingBatchDelete = null;
+    pendingDeleteAll = null;
+    pendingToolbar = null;
+    pendingRowKey = null;
+    pendingToolbarToken = null;
+    pendingToolbarKeys = [];
+    pendingToolbarQuery = {};
+    pendingDevelopToken = null;
+    developAction = '';
+    deleteAllKeyword = '';
+    selectedIds = new Set();
+    detailData = {};
+    formData = {};
+    formErrors = {};
+    formError = '';
+    formRecordId = undefined;
+    formSnapshot = '';
+    isEdit = false;
+    // Reset without reading old importResult: avoid state read/write loop inside effect
+    importResult = { show: false, name: '', format: '', ok: false, message: '', total: 0, success: 0, invalid: 0, failed: 0, errors: [] };
+    submitting = false;
+    exportAbort?.abort();
+    exportAbort = null;
+    exporting = false;
+    deletingAll = false;
+    configSaving = false;
+  }
+
+
   // ── 生命周期 ──
   $effect(() => {
-    void typePath;
+    const route = typePath;
+    const scopedTenantId = tenantId;
+    // 进入路由或同路由换租户：代数递增，旧请求、旧详情与旧确认全部失效
+    tenantScope.enter(route, scopedTenantId);
+    invalidatePendingRequests();
+    closeScopedOverlays();
     pageIndex = 1;
     sortField = '';
     sortDesc = false;
@@ -1183,6 +1497,7 @@
     searchFields = [];
     toolbarItems = [];
     treeField = undefined;
+    expanded = new Set();
     disposeCharts();
     void loadMeta();
   });
@@ -1194,6 +1509,9 @@
   });
 
   onDestroy(() => {
+    // 离页后再返回时，旧组件实例的在途响应不得写入新页面
+    tenantScope.invalidate();
+    invalidatePendingRequests();
     unregisterAiFill?.();
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('beforeunload', onBeforeUnload);
@@ -1226,7 +1544,7 @@
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <h2 class="text-lg font-bold">{configTitle}</h2>
       <div class="flex gap-2">
-        <button class="btn btn-outline btn-sm" disabled={configLoading} onclick={loadConfigData}>{$t('重置')}</button>
+        <button class="btn btn-outline btn-sm" disabled={configLoading} onclick={() => void loadConfigData()}>{$t('重置')}</button>
         {#if isSystemAdmin || Auth.EDIT.toString() in perms || Object.keys(perms).length === 0}
           <button class="btn btn-primary btn-sm" disabled={configSaving || configLoading} onclick={saveConfig} data-testid="config-save">{configSaving ? $t('保存中...') : $t('保存')}</button>
         {/if}
@@ -1256,6 +1574,16 @@
     {/if}
   </div>
 {:else}
+  <!-- 列表页头：菜单名 + 菜单描述（remark） -->
+  {#if pageHeader.title}
+    <div class="page-head" data-testid="list-page-header">
+      <h1 class="page-title" title={pageHeader.title}>{pageHeader.title}</h1>
+      {#if pageHeader.remark}
+        <p class="page-desc" title={pageHeader.remark}>{pageHeader.remark}</p>
+      {/if}
+    </div>
+  {/if}
+
   <!-- 搜索区 -->
   {#if showSearch}
     <div class="card mb-3 p-3">
@@ -1282,7 +1610,7 @@
   {#if dataError}
     <div role="alert" class="mb-3 flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-700">
       <span class="flex-1">{dataError}</span>
-      <button type="button" class="underline" onclick={() => loadData()}>{$t('重试')}</button>
+      <button type="button" class="underline" onclick={() => void loadData()}>{$t('重试')}</button>
     </div>
   {/if}
 
@@ -1291,7 +1619,7 @@
     {#if canAdd}
       <button class="btn btn-primary btn-sm" onclick={openAdd} data-testid="add-button">{$t('新增')}</button>
     {/if}
-    <button class="btn btn-outline btn-sm" onclick={() => loadData()} disabled={loading}>{$t('刷新')}</button>
+    <button class="btn btn-outline btn-sm" onclick={() => void loadData()} disabled={loading}>{$t('刷新')}</button>
     <button class="btn btn-outline btn-sm" onclick={toggleView} data-testid="view-toggle">{viewMode === 'table' ? $t('图表') : $t('表格')}</button>
     {#if listFields.length}
       <ColumnSetting fields={listFields} prefs={columnPrefs} onChange={(prefs) => { columnPrefs = prefs; saveColumnPrefs(typePath, prefs); }} />
@@ -1355,7 +1683,7 @@
         <button type="button" class="btn btn-outline btn-sm" onclick={() => setSelectedEnabled(false)}>{$t('批量停用')}</button>
       {/if}
       {#if canDelete}
-        <button type="button" class="btn btn-danger btn-sm" onclick={() => (showBatchConfirm = true)}>{$t('批量删除')}</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick={openBatchDeleteConfirm} data-testid="batch-delete">{$t('批量删除')}</button>
       {/if}
       {#each toolbarItems.filter((item) => item.requiresSelection) as item (item.name)}
         <button type="button" class="btn btn-outline btn-sm" onclick={() => runToolbarItem(item)}>{item.displayName || item.name}</button>
@@ -1389,7 +1717,7 @@
                 style="width: {columnWidth(field)};text-align: {resolveColumnAlign(field)};{fixedStyle(field, columnIndex)}"
                 aria-sort={sortField === field.name ? (sortDesc ? 'descending' : 'ascending') : 'none'}
               >
-                <button type="button" class="inline-flex items-center gap-1" onclick={() => toggleSort(field)} title={field.headerTitle || ''}>
+                <button type="button" class="inline-flex items-center gap-1" onclick={() => toggleSort(field)} title={field.headerTitle || ''} data-testid={`sort-${field.name}`}>
                   {field.header || field.displayName || field.name}
                   {#if sortField === field.name}<span class="text-[9px]" style="color: var(--primary)">{sortDesc ? '▼' : '▲'}</span>{/if}
                   {#if isVirtual(field)}<span class="virtual-mark" title={$t('虚拟列：{0}', field.view ?? '')}>ƒ</span>{/if}
@@ -1412,7 +1740,7 @@
             <tr>
               <td colspan={displayFields.length + (canDelete && selectable ? 2 : 1)} class="px-3 py-12 text-center" style="color: var(--text-secondary)">
                 <p class="text-sm">{$t('加载失败')}：{dataError}</p>
-                <button type="button" class="btn btn-outline btn-sm mt-3" onclick={() => loadData()}>{$t('重试')}</button>
+                <button type="button" class="btn btn-outline btn-sm mt-3" onclick={() => void loadData()}>{$t('重试')}</button>
               </td>
             </tr>
           {:else if displayRows.length === 0}
@@ -1505,14 +1833,14 @@
                 {/each}
                 <td class="px-3 py-2">
                   <div class="flex items-center gap-2 whitespace-nowrap">
-                    <button type="button" class="text-xs" style="color: var(--primary)" onclick={() => openDetail(item.row)}>{$t('详情')}</button>
+                    <button type="button" class="text-xs" style="color: var(--primary)" onclick={() => openDetail(item.row)} data-testid={`row-detail-${item.key}`}>{$t('详情')}</button>
                     {#if canEdit}
-                      <button type="button" class="text-xs" style="color: var(--primary)" onclick={() => openEdit(item.row)}>{$t('编辑')}</button>
+                      <button type="button" class="text-xs" style="color: var(--primary)" onclick={() => openEdit(item.row)} data-testid={`row-edit-${item.key}`}>{$t('编辑')}</button>
                     {/if}
                     {#if canDelete && isDeletedRow(item.row)}
                       <button type="button" class="text-xs" style="color: var(--success)" onclick={() => handleRestore(item.row)}>{$t('恢复')}</button>
                     {:else if canDelete}
-                      <button type="button" class="text-xs" style="color: var(--danger)" onclick={() => confirmDelete(item.row)}>{$t('删除')}</button>
+                      <button type="button" class="text-xs" style="color: var(--danger)" onclick={() => confirmDelete(item.row)} data-testid={`row-delete-${item.key}`}>{$t('删除')}</button>
                     {/if}
                     {#if rowActions.length}
                       <div class="relative">
@@ -1559,11 +1887,11 @@
           </select>
         </div>
         <div class="flex flex-wrap gap-1">
-          <button class="btn btn-outline btn-sm" disabled={pageIndex <= 1} onclick={() => goPage(pageIndex - 1)}>{$t('上一页')}</button>
+          <button class="btn btn-outline btn-sm" disabled={pageIndex <= 1} onclick={() => goPage(pageIndex - 1)} data-testid="page-prev">{$t('上一页')}</button>
           {#each pageNumbers as p (p)}
-            <button class="btn btn-sm" class:btn-primary={p === pageIndex} class:btn-outline={p !== pageIndex} onclick={() => goPage(p)}>{p}</button>
+            <button class="btn btn-sm" class:btn-primary={p === pageIndex} class:btn-outline={p !== pageIndex} onclick={() => goPage(p)} data-testid={`page-${p}`}>{p}</button>
           {/each}
-          <button class="btn btn-outline btn-sm" disabled={pageIndex >= totalPages} onclick={() => goPage(pageIndex + 1)}>{$t('下一页')}</button>
+          <button class="btn btn-outline btn-sm" disabled={pageIndex >= totalPages} onclick={() => goPage(pageIndex + 1)} data-testid="page-next">{$t('下一页')}</button>
         </div>
       </div>
     {/if}
@@ -1588,7 +1916,7 @@
             {/if}
             <div class="form-grid">
               {#each group.fields as field (field.name)}
-                <div class="form-field {isWideField(field) ? 'form-field--wide' : ''}">
+                <div class="form-field {isWideField(field) ? 'form-field--wide' : ''}" data-field={field.name}>
                   <label class="mb-1 block text-sm font-medium" style="color: var(--text-secondary)">
                     {field.displayName || field.name}
                     {#if isFieldRequired(field, formData)}<span class="text-red-500">*</span>{/if}
@@ -1696,54 +2024,55 @@
     </div>
   </div>
 {/if}
-<!-- 删除确认 -->
+<!-- 删除确认：执行时只认打开确认时快照的租户与目标行 -->
 {#if showDeleteConfirm}
-  <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/50">
+  <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/50" role="dialog" aria-modal="true" data-testid="delete-confirm">
     <div class="card m-4 w-full max-w-sm">
       <h3 class="mb-2 text-lg font-bold">{$t('确认删除')}</h3>
       <p class="mb-6 text-sm" style="color: var(--text-secondary)">{$t('此操作不可撤销，确定要删除吗？')}</p>
       <div class="flex justify-end gap-3">
-        <button class="btn btn-outline" onclick={() => { showDeleteConfirm = false; deleteTargetId = null; }}>{$t('取消')}</button>
-        <button class="btn btn-danger" onclick={handleDelete}>{$t('删除')}</button>
+        <button class="btn btn-outline" onclick={() => { showDeleteConfirm = false; deleteTargetId = null; pendingDelete = null; }}>{$t('取消')}</button>
+        <button class="btn btn-danger" onclick={handleDelete} data-testid="delete-confirm-ok">{$t('删除')}</button>
       </div>
     </div>
   </div>
 {/if}
 
-<!-- 批量删除确认 -->
+<!-- 批量删除确认：确认前快照选中项与租户作用域 -->
 {#if showBatchConfirm}
-  <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/50">
+  <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/50" role="dialog" aria-modal="true" data-testid="batch-delete-confirm">
     <div class="card m-4 w-full max-w-sm">
       <h3 class="mb-2 text-lg font-bold">{$t('批量删除')}</h3>
-      <p class="mb-6 text-sm" style="color: var(--text-secondary)">{$t('确认删除选中的')} {selectedIds.size} {$t('条记录')}</p>
+      <p class="mb-6 text-sm" style="color: var(--text-secondary)">{$t('确认删除选中的')} {pendingBatchDelete?.ids.length ?? 0} {$t('条记录')}</p>
       <div class="flex justify-end gap-3">
-        <button class="btn btn-outline" onclick={() => (showBatchConfirm = false)}>{$t('取消')}</button>
-        <button class="btn btn-danger" onclick={handleBatchDelete}>{$t('删除')}</button>
+        <button class="btn btn-outline" onclick={() => { showBatchConfirm = false; pendingBatchDelete = null; }}>{$t('取消')}</button>
+        <button class="btn btn-danger" onclick={handleBatchDelete} data-testid="batch-delete-confirm-ok">{$t('删除')}</button>
       </div>
     </div>
   </div>
 {/if}
 
-<!-- 删除全部确认：必须输入“删除” -->
+<!-- 删除全部确认：必须输入“删除”；展示与执行都使用打开确认时的筛选快照 -->
 {#if showDeleteAll}
-  <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/50">
+  <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/50" role="dialog" aria-modal="true" data-testid="delete-all-dialog">
     <div class="card m-4 w-full max-w-sm">
       <h3 class="mb-2 text-lg font-bold">{$t('删除全部')}</h3>
       <p class="mb-3 text-sm" style="color: var(--text-secondary)">
-        {$t('删除后不可恢复')}。{$t('已选择')}：{Object.keys(currentQuery()).length} {$t('项')}
+        {$t('删除后不可恢复')}。{$t('已选择')}：{pendingDeleteAllCount} {$t('项')}
       </p>
-      {#if Object.keys(currentQuery()).length === 0}
+      {#if pendingDeleteAllCount === 0}
         <p class="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-700">{$t('请先设置查询条件，再删除全部')}</p>
       {:else}
         <p class="mb-2 text-xs" style="color: var(--text-secondary)">{$t('请输入「删除」确认')}：<b>{deleteAllConfirmWord}</b></p>
         <input class="input" bind:value={deleteAllKeyword} placeholder={deleteAllConfirmWord} data-testid="delete-all-confirm" />
       {/if}
       <div class="mt-4 flex justify-end gap-3">
-        <button class="btn btn-outline" onclick={() => (showDeleteAll = false)}>{$t('取消')}</button>
+        <button class="btn btn-outline" onclick={() => { showDeleteAll = false; pendingDeleteAll = null; }}>{$t('取消')}</button>
         <button
           class="btn btn-danger"
-          disabled={deletingAll || deleteAllKeyword.trim() !== deleteAllConfirmWord || Object.keys(currentQuery()).length === 0}
+          disabled={deletingAll || deleteAllKeyword.trim() !== deleteAllConfirmWord || pendingDeleteAllCount === 0}
           onclick={handleDeleteAll}
+          data-testid="delete-all-ok"
         >{$t('确认')}</button>
       </div>
     </div>
@@ -1822,14 +2151,57 @@
       <h3 class="mb-2 text-lg font-bold">{pendingToolbar.displayName || pendingToolbar.name}</h3>
       <p class="mb-6 text-sm" style="color: var(--text-secondary)">{pendingToolbar.confirm}</p>
       <div class="flex justify-end gap-3">
-        <button class="btn btn-outline" onclick={() => { showToolbarConfirm = false; pendingToolbar = null; pendingRowKey = null; }}>{$t('取消')}</button>
-        <button class="btn btn-primary" onclick={() => pendingToolbar && execToolbarItem(pendingToolbar, pendingRowKey ?? undefined)}>{$t('确认')}</button>
+        <button class="btn btn-outline" onclick={() => { showToolbarConfirm = false; pendingToolbar = null; pendingRowKey = null; pendingToolbarToken = null; pendingToolbarKeys = []; pendingToolbarQuery = {}; }}>{$t('取消')}</button>
+        <button class="btn btn-primary" onclick={executePendingToolbar} data-testid="toolbar-confirm-ok">{$t('确认')}</button>
       </div>
     </div>
   </div>
 {/if}
 
 <style>
+  /* 列表页头（C-01）：左侧菜单名，右侧菜单描述；长文本省略，窄屏纵向排列 */
+  .page-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 16px;
+    min-width: 0;
+    margin-bottom: 12px;
+  }
+  .page-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+  }
+  .page-desc {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 60%;
+    margin: 0;
+    overflow: hidden;
+    font-size: 13px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+  }
+  @media (max-width: 767px) {
+    .page-head {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+    }
+    .page-desc {
+      max-width: 100%;
+    }
+  }
   /* 新增 / 编辑弹窗：宽屏三列 / 中屏两列 / 窄屏单列（D-01），底部操作栏固定 */
   .form-dialog {
     display: flex;
