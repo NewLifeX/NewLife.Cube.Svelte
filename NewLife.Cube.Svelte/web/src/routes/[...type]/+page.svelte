@@ -202,20 +202,23 @@
   const visibleFormFields = $derived(
     formFields.filter((field) => isFieldVisible(field, formData) && (isEdit || !field.primaryKey)),
   );
-  const formGroups = $derived.by(() => {
-    // 未分类字段归入默认组并置首，其余分组按首次出现顺序
+  /** 按 Category 分组：未分类字段归入默认组并置首，其余分组按首次出现顺序 */
+  function groupFields(fields: DataField[]) {
     const map = new Map<string, DataField[]>([['', []]]);
-    for (const field of visibleFormFields) {
+    for (const field of fields) {
       const category = field.category?.trim() || '';
       if (!map.has(category)) map.set(category, []);
       map.get(category)!.push(field);
     }
     return Array.from(map.entries())
-      .filter(([, fields]) => fields.length > 0)
-      .map(([key, fields]) => ({ key, category: key || $t('基本信息'), fields }));
-  });
+      .filter(([, items]) => items.length > 0)
+      .map(([key, items]) => ({ key, category: key || $t('基本信息'), fields: items }));
+  }
+
+  const formGroups = $derived.by(() => groupFields(visibleFormFields));
 
   const detailDisplayFields = $derived(detailFields.length ? detailFields : listFields);
+  const detailGroups = $derived.by(() => groupFields(detailDisplayFields));
 
   const treeRows = $derived.by(() => (treeField ? buildTreeRows(data, pkField, treeField) : []));
   const displayRows = $derived.by<FlatRow[]>(() => {
@@ -1648,33 +1651,40 @@
         <h3 class="text-lg font-bold">{$t('详情')} · {entityTitle || configTitle}</h3>
         <button type="button" class="text-lg opacity-60 hover:opacity-100" aria-label={$t('关闭')} onclick={closeDetail}>✕</button>
       </div>
-      <dl class="space-y-2">
-        {#each detailDisplayFields as field (field.name)}
-          {@const link = cellLink(detailData, field)}
-          {@const raw = rawFieldValue(detailData, field)}
-          <div class="flex gap-3 border-b py-1.5 text-sm" style="border-color: var(--border)">
-            <dt class="w-32 flex-shrink-0" style="color: var(--text-secondary)">{field.displayName || field.name}</dt>
-            <dd class="flex-1 break-all">
-              {#if link}
-                <a class="underline" style="color: var(--primary)" href={link.href} target={link.target} rel="noopener noreferrer">{link.text || '-'}</a>
-              {:else if isRichField(field)}
-                <div class="rich-detail">{@html richHtml(field, raw)}</div>
-              {:else if isImageField(field) && raw}
-                <img src={String(raw)} alt="" class="max-h-48 rounded border object-contain" style="border-color: var(--border)" />
-              {:else if isFileField(field) && raw}
-                <a class="underline" style="color: var(--primary)" href={String(raw)} target="_blank" rel="noopener noreferrer">{$t('下载')}</a>
-              {:else if isColorField(field) && raw}
-                <span class="inline-flex items-center gap-1">
-                  <span class="inline-block h-3.5 w-3.5 rounded border" style="background: {String(raw)}; border-color: var(--border)"></span>
-                  {cellText(detailData, field)}
-                </span>
-              {:else}
-                {cellText(detailData, field) || '-'}
-              {/if}
-            </dd>
-          </div>
-        {/each}
-      </dl>
+      {#each detailGroups as group (group.key)}
+        <section class="form-section">
+          {#if detailGroups.length > 1}
+            <h3 class="form-section-title">{group.category}</h3>
+          {/if}
+          <dl class="space-y-2">
+            {#each group.fields as field (field.name)}
+              {@const link = cellLink(detailData, field)}
+              {@const raw = rawFieldValue(detailData, field)}
+              <div class="flex gap-3 border-b py-1.5 text-sm" style="border-color: var(--border)">
+                <dt class="w-32 flex-shrink-0" style="color: var(--text-secondary)">{field.displayName || field.name}</dt>
+                <dd class="flex-1 break-all">
+                  {#if link}
+                    <a class="underline" style="color: var(--primary)" href={link.href} target={link.target} rel="noopener noreferrer">{link.text || '-'}</a>
+                  {:else if isRichField(field)}
+                    <div class="rich-detail">{@html richHtml(field, raw)}</div>
+                  {:else if isImageField(field) && raw}
+                    <img src={String(raw)} alt="" class="max-h-48 rounded border object-contain" style="border-color: var(--border)" />
+                  {:else if isFileField(field) && raw}
+                    <a class="underline" style="color: var(--primary)" href={String(raw)} target="_blank" rel="noopener noreferrer">{$t('下载')}</a>
+                  {:else if isColorField(field) && raw}
+                    <span class="inline-flex items-center gap-1">
+                      <span class="inline-block h-3.5 w-3.5 rounded border" style="background: {String(raw)}; border-color: var(--border)"></span>
+                      {cellText(detailData, field)}
+                    </span>
+                  {:else}
+                    {cellText(detailData, field) || '-'}
+                  {/if}
+                </dd>
+              </div>
+            {/each}
+          </dl>
+        </section>
+      {/each}
       <div class="mt-6 flex justify-end gap-2">
         {#if canEdit}
           <button type="button" class="btn btn-primary" onclick={() => { closeDetail(); const row = displayRows.find((item) => String(readRowId(item.row)) === String(rowKeyOf(detailData))); if (row) void openEdit(row.row); }}>{$t('编辑')}</button>
