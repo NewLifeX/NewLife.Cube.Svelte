@@ -59,6 +59,7 @@
     '/': '工作台',
     '/account/profile': '个人资料',
     '/account/security': '安全设置',
+    '/account/tenants': '我的租户',
     '/notify': '消息中心',
     '/admin/role': '角色权限',
     '/admin/settings': '设置中心',

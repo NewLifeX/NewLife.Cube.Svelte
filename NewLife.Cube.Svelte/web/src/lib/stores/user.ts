@@ -3,6 +3,7 @@ import { getApi } from '#lib/api.ts';
 import type { LoginResult, MenuItem, PasswordLoginOptions, TenantItem, UserInfo } from '@newlifex/cube';
 import { getMenuPermission as resolveMenuPermission } from '@newlifex/cube';
 import { tx } from '../utils/i18n.ts';
+import { apiErrorMessage, switchTenant as switchTenantRequest } from '../utils/myTenants.ts';
 
 export const user = writable<UserInfo | null>(null);
 export const menus = writable<MenuItem[]>([]);
@@ -127,14 +128,21 @@ export async function logout() {
   menus.set([]);
 }
 
-/** 切换租户：成功后需要整页刷新（菜单与数据随租户变化） */
-export async function switchTenant(tenantId: number): Promise<boolean> {
+/** 切换租户结果：成功时整页刷新，失败时由调用方展示服务端原因 */
+export interface TenantSwitchResult {
+  ok: boolean;
+  message?: string;
+}
+
+/** 切换租户：成功后需要整页刷新（菜单与数据随租户变化）。租户码同步由共享工具负责 */
+export async function switchTenant(tenantId: number): Promise<TenantSwitchResult> {
   try {
-    await getApi().user.switchTenant(tenantId);
+    const tenantCode = get(user)?.tenants?.find((item) => item.id === tenantId)?.code;
+    await switchTenantRequest(tenantId, tenantCode);
     await fetchUserInfo();
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: apiErrorMessage(e, tx('切换失败')) };
   }
 }
 

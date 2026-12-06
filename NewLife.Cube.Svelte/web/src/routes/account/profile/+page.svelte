@@ -8,6 +8,13 @@
   import { errorMessage } from '#lib/utils/form.ts';
   import type { UserInfo } from '@newlifex/cube';
   import { t } from '#lib/utils/i18n.ts';
+  import {
+    currentTenantLabel,
+    fetchTenantMemberships,
+    isTenantEnabled,
+    tenantLabel,
+    type TenantMembershipResult,
+  } from '#lib/utils/myTenants.ts';
 
   let loading = $state(false);
   let saving = $state(false);
@@ -31,6 +38,10 @@
 
   let avatarInput: HTMLInputElement | null = $state(null);
 
+  let tenantLoading = $state(false);
+  let tenantError = $state('');
+  let tenantData = $state<TenantMembershipResult | null>(null);
+
   function applyUser(info: UserInfo | null | undefined) {
     if (!info) return;
     name = info.name ?? '';
@@ -49,9 +60,24 @@
     online = !!info.online;
   }
 
+  /** 拉取全部租户成员关系，供个人中心摘要展示（包含停用与不可切换项） */
+  async function loadTenants() {
+    tenantLoading = true;
+    tenantError = '';
+    try {
+      tenantData = await fetchTenantMemberships();
+    } catch (e) {
+      tenantData = null;
+      tenantError = errorMessage(e, $t('资料加载失败'));
+    } finally {
+      tenantLoading = false;
+    }
+  }
+
   onMount(async () => {
     loading = true;
     error = '';
+    void loadTenants();
     try {
       const res = await getApi().user.profile();
       applyUser(res?.data);
@@ -211,6 +237,49 @@
           <textarea class="input min-h-[80px]" bind:value={remark}></textarea>
         </div>
       </div>
+
+      {#if tenantLoading || tenantError || tenantData?.enableTenant}
+        <section class="mt-6 border-t pt-5" style="border-color: var(--border)" data-testid="profile-tenants">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-base font-semibold">{$t('我的租户')}</h3>
+            {#if tenantData?.enableTenant}
+              <a class="text-sm font-medium" style="color: var(--primary)" href="/account/tenants">{$t('查看全部')}</a>
+            {/if}
+          </div>
+
+          {#if tenantLoading}
+            <p class="text-sm" style="color: var(--text-secondary)" data-testid="profile-tenants-loading">{$t('正在加载租户…')}</p>
+          {:else if tenantError}
+            <div role="alert" class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-600" data-testid="profile-tenants-error">
+              <span>{$t('资料加载失败')}：{tenantError}</span>
+              <button type="button" class="btn btn-outline btn-sm" onclick={loadTenants}>{$t('重试')}</button>
+            </div>
+          {:else if tenantData?.enableTenant}
+            <p class="mb-2 text-sm" style="color: var(--text-secondary)">
+              {$t('当前租户')}：
+              <span class="font-semibold" style="color: var(--text)" data-testid="profile-current-tenant">{currentTenantLabel(tenantData)}</span>
+            </p>
+            {#if tenantData.items.length}
+              <div class="flex flex-wrap gap-2">
+                {#each tenantData.items as item (item.tenantId)}
+                  {@const current = item.isCurrent === true || item.tenantId === tenantData.currentTenantId}
+                  <span
+                    class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs"
+                    style="border-color: var(--border); background: {current ? 'rgba(22, 163, 74, 0.1)' : 'var(--bg-secondary)'}"
+                    data-testid={`profile-tenant-${item.tenantId}`}
+                  >
+                    <span>{tenantLabel(item)}</span>
+                    {#if current}<span style="color: var(--success)">{$t('当前租户')}</span>{/if}
+                    {#if !isTenantEnabled(item)}<span style="color: var(--warning)">{$t('已停用')}</span>{/if}
+                  </span>
+                {/each}
+              </div>
+            {:else}
+              <p class="text-sm" style="color: var(--text-secondary)" data-testid="profile-tenants-empty">{$t('暂无租户')}</p>
+            {/if}
+          {/if}
+        </section>
+      {/if}
     {/if}
   </div>
 </div>

@@ -5,6 +5,7 @@
   import { goto } from '$app/navigation';
   import { t } from '#lib/utils/i18n.ts';
   import { layoutMode, setLayout } from '#lib/stores/app.ts';
+  import { toast } from '#lib/stores/toast.ts';
   import { avatar, displayName, logout, switchTenant, tenants, user } from '#lib/stores/user.ts';
 
   let open = $state(false);
@@ -15,6 +16,15 @@
     if (!$user?.enableTenant) return '';
     const name = $user?.tenantName || $user?.tenantCode || ($user.tenantId ? `#${$user.tenantId}` : '');
     return name || $t('管理后台');
+  });
+
+  /** 切换目标：保留后端下发的可切换租户；系统管理员不在后台时额外提供「管理后台」返回项 */
+  const switchTargets = $derived.by(() => {
+    const list = [...$tenants];
+    if ($user?.isSystemAdmin && Number($user?.tenantId ?? 0) !== 0 && !list.some((item) => item.id === 0)) {
+      list.unshift({ id: 0, name: $t('管理后台') });
+    }
+    return list;
   });
 
   const layouts = [
@@ -28,7 +38,9 @@
     switching = true;
     open = false;
     try {
-      if (await switchTenant(tenantId)) window.location.reload();
+      const result = await switchTenant(tenantId);
+      if (result.ok) window.location.reload();
+      else toast.error(result.message || $t('切换失败'));
     } finally {
       switching = false;
     }
@@ -112,14 +124,15 @@
         </div>
       </div>
 
-      {#if $tenants.length}
+      {#if switchTargets.length}
         <div class="user-group">
           <p class="user-group-title">{$t('切换租户')}</p>
-          {#each $tenants as tenant (tenant.id)}
+          {#each switchTargets as tenant (tenant.id)}
             <button
               type="button"
               class="user-item flex items-center justify-between gap-2"
               disabled={switching}
+              data-testid={`user-tenant-${tenant.id}`}
               onclick={() => handleTenant(tenant.id)}
             >
               <span class="truncate">{tenant.name || tenant.code || `#${tenant.id}`}</span>
