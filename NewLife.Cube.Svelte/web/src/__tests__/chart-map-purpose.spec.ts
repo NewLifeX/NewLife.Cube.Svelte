@@ -125,18 +125,28 @@ describe('按用途设计页面（SPA-66r）', () => {
     expect(detectPagePurpose({})).toBe('default');
   });
 
-  it('结论列与详细信息列按语义识别', () => {
-    expect(isConclusionField({ name: 'Success' })).toBe(true);
-    expect(isConclusionField({ name: 'Result' })).toBe(true);
-    expect(isConclusionField({ name: 'Name' })).toBe(false);
+  it('结论列与详细信息列按语义识别（结论列只在审计页生效）', () => {
+    expect(isConclusionField({ name: 'Success' }, true)).toBe(true);
+    expect(isConclusionField({ name: 'Result' }, true)).toBe(true);
+    expect(isConclusionField({ name: 'Kind' }, true)).toBe(true);
+    expect(isConclusionField({ name: 'Name' }, true)).toBe(false);
+    // status/state 是通用状态列，不再当结论
+    expect(isConclusionField({ name: 'Status' }, true)).toBe(false);
+    expect(isConclusionField({ name: 'State' }, true)).toBe(false);
+    // 非审计页不标记结论列
+    expect(isConclusionField({ name: 'Success' })).toBe(false);
     expect(isDetailField({ name: 'Remark' })).toBe(true);
     expect(isDetailField({ name: 'Detail', length: 400 })).toBe(true);
     expect(isDetailField({ name: 'Name' })).toBe(false);
   });
 
-  it('审计页把结论列移到操作列之前，其余列保持原序', () => {
-    const fields = [{ name: 'Id' }, { name: 'Success' }, { name: 'CreateTime' }, { name: 'Remark' }];
-    expect(sortAuditColumns(fields).map((item) => item.name)).toEqual(['Id', 'CreateTime', 'Remark', 'Success']);
+  it('审计页把结论列移到末列（紧跟操作列之前）；存在固定列时不重排', () => {
+    // 后端真实顺序：Remark(320-640) / … / Success / Action / CreateTime / TraceId
+    const fields = [{ name: 'Remark' }, { name: 'Success' }, { name: 'Action' }, { name: 'CreateTime' }, { name: 'TraceId' }];
+    expect(sortAuditColumns(fields).map((item) => item.name)).toEqual(['Remark', 'Action', 'CreateTime', 'TraceId', 'Success']);
     expect(sortAuditColumns([{ name: 'Name' }]).map((item) => item.name)).toEqual(['Name']);
+    // 固定列会按列序累加 sticky 偏移，重排就错位，因此原样返回
+    const withFixed = [{ name: 'Id', fixed: 'left' }, { name: 'Success' }, { name: 'Name' }];
+    expect(sortAuditColumns(withFixed).map((item) => item.name)).toEqual(['Id', 'Success', 'Name']);
   });
 });
