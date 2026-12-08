@@ -33,7 +33,7 @@
   import { buildSearchParams, isKeywordField, resolveSearchControl } from '#lib/utils/search.ts';
   import { buildTreeRows, detectTreeField } from '#lib/utils/tree.ts';
   import { buildSubmitData, errorMessage, formatFieldErrors, isFieldRequired, isFieldVisible, normalizeFieldValue, validateFields } from '#lib/utils/form.ts';
-  import { formatFieldValue, formatJsonText, isColorField, isFileField, isImageField, isJsonField, rawFieldValue, resolveFieldLink } from '#lib/utils/format.ts';
+  import { booleanOfRow, canToggleEnable, formatFieldValue, formatJsonText, isBooleanField, isColorField, isFileField, isImageField, isJsonField, rawFieldValue, resolveFieldLink } from '#lib/utils/format.ts';
   import { findModelKey, readRowId, resolveFieldModelKey } from '#lib/utils/modelField.ts';
   import { registerAiFillTarget } from '#lib/utils/aiFormBridge.ts';
   import { resetAiPageContext, setAiPageContext } from '#lib/utils/aiContext.ts';
@@ -91,6 +91,13 @@
   interface PendingDeleteAll {
     token: TenantScopeToken;
     query: Record<string, unknown>;
+  }
+
+  /** 批量启用/停用确认：确认前快照租户作用域、选中主键与目标状态 */
+  interface PendingToggleEnable {
+    token: TenantScopeToken;
+    keys: Array<string | number>;
+    enable: boolean;
   }
   /** 工具栏动作的不可变上下文（作用域、行、选中项、筛选快照） */
   interface ToolbarActionContext {
@@ -156,12 +163,17 @@
 
   // 选中
   let selectedIds: Set<string | number> = $state(new Set());
+  /** 行内启用/停用进行中的行键：只禁用被点的那一行，避免整表开关跟随置灰 */
+  let togglingKeys: Set<string> = $state(new Set());
+  /** 批量启用/停用进行中，防止重复提交 */
+  let togglingSelected = $state(false);
 
   // 对话框
   let showForm = $state(false);
   let showDetail = $state(false);
   let showDeleteConfirm = $state(false);
   let showBatchConfirm = $state(false);
+  let showEnableConfirm = $state(false);
   let showDevelopConfirm = $state(false);
   let showToolbarConfirm = $state(false);
   let deleteTargetId = $state<string | number | null>(null);
@@ -180,6 +192,7 @@
   let pendingDelete = $state<PendingDelete | null>(null);
   let pendingBatchDelete = $state<PendingBatchDelete | null>(null);
   let pendingDeleteAll = $state<PendingDeleteAll | null>(null);
+  let pendingToggleEnable = $state<PendingToggleEnable | null>(null);
   let pendingToolbarToken: TenantScopeToken | null = null;
   let pendingToolbarKeys: Array<string | number> = [];
   let pendingToolbarQuery: Record<string, unknown> = {};
@@ -240,8 +253,6 @@
   const canImport = $derived((isSystemAdmin || Auth.IMPORT.toString() in perms) && setting.enableToolbar !== false);
   const canDevelop = $derived(!!setting.develop && (!!setting.isSystem || isSystemAdmin));
   const selectable = $derived(setting.enableSelect !== false);
-  /** 列表含 Boolean 类型 Enable 字段时才提供批量启用/停用（与后端 enableSelect/disableSelect 前置条件一致） */
-  const hasEnableField = $derived(listFields.some((field) => field.name.toLowerCase() === 'enable'));
   const showFooter = $derived(setting.enableFooter !== false);
   const showSearch = $derived(setting.enableNavbar !== false && searchFields.length > 0);
   /** 普通条件与关键字项分开：关键字固定放在动作区，紧邻搜索按钮 */
@@ -249,6 +260,11 @@
   const keywordSearchFields = $derived(searchFields.filter(isKeywordField));
 
   const displayFields = $derived(applyColumnPrefs(listFields, columnPrefs).filter((field) => field.visible !== false));
+
+  /** 列表含 Boolean 类型 Enable 字段时才提供批量启用/停用（与后端 enableSelect/disableSelect 前置条件一致） */
+  const hasEnableField = $derived(displayFields.some((field) => field.name === 'Enable' && isBooleanField(field)));
+  /** 批量启停与行内开关同一可写口径：非只读且有修改权限 */
+  const canToggleEnableBulk = $derived(!isReadOnly && canEdit && hasEnableField);
 
   /** 表格最小宽度：固定列按实际宽度，自适应列按 140px 估算，末尾预留操作列 */
   const tableMinWidth = $derived(
@@ -866,6 +882,87 @@
     }
   }
 
+  // ── 行内启用/停用 ──
+  /** 行内「启用」开关是否可用（Enable 布尔列 + 可写页面 + 有主键） */
+  function canToggleRow(row: Record<string, unknown>, field: DataField): boolean {
+    return canToggleEnable({ field, key: rowKeyOf(row), readOnly: isReadOnly, canUpdate: canEdit });
+  }
+
+  /** 行内启用/停用：只 PUT {type}/{id}，body 仅带主键与 Enable，其它字段保持原值 */
+  async function toggleRowEnabled(row: Record<string, unknown>, field: DataField, next: boolean) {
+    const token = tenantScope.snapshot();
+    const key = rowKeyOf(row);
+    if (key == null || !tenantScope.isCurrent(token) || !canToggleRow(row, field)) return;
+    const keyText = String(key);
+    if (togglingKeys.has(keyText)) return;
+    // 部分更新的主键字段名以 /meta 的 entity.primaryKey 为准，值保持原始类型
+    const payload: Record<string, unknown> = { [pkField]: key, [field.mapField || field.name]: next };
+    togglingKeys = new Set(togglingKeys).add(keyText);
+    try {
+      const res = await getApi().page.update(token.route.replace(/^\/+/, ''), payload, key);
+      if (!tenantScope.isCurrent(token)) return;
+      toast.success(res?.message || (next ? $t('已启用') : $t('已停用')));
+      await loadData(token);
+    } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
+      toast.error(errorMessage(e, next ? $t('启用失败') : $t('停用失败')));
+    } finally {
+      if (togglingKeys.has(keyText)) {
+        const rest = new Set(togglingKeys);
+        rest.delete(keyText);
+        togglingKeys = rest;
+      }
+    }
+  }
+
+  /** 打开批量启停确认：快照选中主键与租户作用域，确认前不改动数据 */
+  function openEnableConfirm(enable: boolean) {
+    const ids = [...selectedIds];
+    if (ids.length === 0 || togglingSelected) return;
+    pendingToggleEnable = { token: tenantScope.snapshot(), keys: ids, enable };
+    showEnableConfirm = true;
+  }
+
+  /** 批量启用/停用：POST {type}/enableSelect|disableSelect，keys 逗号分隔 */
+  async function setSelectedEnabled(enable: boolean) {
+    if (togglingSelected) return;
+    const snapshot = pendingToggleEnable;
+    const fallbackToken = tenantScope.snapshot();
+    const keys = snapshot?.keys ?? [...selectedIds];
+    if (keys.length === 0) return;
+    if (snapshot && !tenantScope.isCurrent(snapshot.token)) {
+      showEnableConfirm = false;
+      pendingToggleEnable = null;
+      return;
+    }
+    const token = snapshot?.token ?? fallbackToken;
+    togglingSelected = true;
+    try {
+      // 每批发送前重新校验作用域；中途换租户立即停止，剩余批次不再转发
+      let message = '';
+      const status = await runScopedBatches(tenantScope, token, keys, MaxBatchDelete, async (batch, scoped) => {
+        // 底层 axios 直接返回响应体（ApiResponse），拦截器已解包
+        const res = (await getApi().client.post(
+          `${scoped.route}/${enable ? 'enableSelect' : 'disableSelect'}`,
+          { keys: batch.join(',') },
+          { params: tenantParams(scoped) },
+        )) as unknown as { message?: string } | undefined;
+        if (res?.message) message = res.message;
+      });
+      if (status !== 'completed' || !tenantScope.isCurrent(token)) return;
+      toast.success(message || (enable ? $t('批量启用成功') : $t('批量停用成功')));
+      selectedIds = new Set();
+      showEnableConfirm = false;
+      pendingToggleEnable = null;
+      await loadData(token);
+    } catch (e) {
+      if (!tenantScope.isCurrent(token)) return;
+      toast.error(errorMessage(e, enable ? $t('批量启用失败') : $t('批量停用失败')));
+    } finally {
+      if (tenantScope.isCurrent(token)) togglingSelected = false;
+    }
+  }
+
   /** 打开批量删除确认：快照当前选中项与租户作用域 */
   function openBatchDeleteConfirm() {
     if (selectedIds.size === 0) return;
@@ -899,31 +996,6 @@
     } catch (e) {
       if (!tenantScope.isCurrent(snapshot.token)) return;
       toast.error(errorMessage(e, $t('批量删除失败')));
-    }
-  }
-
-  /** 批量启用/停用：POST {type}/enableSelect|disableSelect，keys 逗号分隔 */
-  async function setSelectedEnabled(enable: boolean) {
-    const token = tenantScope.snapshot();
-    const ids = [...selectedIds];
-    if (ids.length === 0 || !tenantScope.isCurrent(token)) return;
-    try {
-      const status = await runScopedBatches(tenantScope, token, ids, MaxBatchDelete, async (batch, scoped) => {
-        await getApi().client.post(
-          `${scoped.route}/${enable ? 'enableSelect' : 'disableSelect'}`,
-          { keys: batch.join(',') },
-          { params: tenantParams(scoped) },
-        );
-      });
-      if (status !== 'completed' || !tenantScope.isCurrent(token)) {
-        return;
-      }
-      toast.success(enable ? $t('批量启用成功') : $t('批量停用成功'));
-      selectedIds = new Set();
-      await loadData(token);
-    } catch (e) {
-      if (!tenantScope.isCurrent(token)) return;
-      toast.error(errorMessage(e, $t('操作失败')));
     }
   }
 
@@ -1677,10 +1749,10 @@
   {#if selectedIds.size > 0}
     <div class="batch-bar" data-testid="batch-bar">
       <span class="text-xs">{$t('已选择')} <b>{selectedIds.size}</b> {$t('项')}</span>
-      <button type="button" class="text-xs underline" onclick={() => (selectedIds = new Set())}>{$t('清空选择')}</button>
-      {#if canEdit && hasEnableField}
-        <button type="button" class="btn btn-outline btn-sm" onclick={() => setSelectedEnabled(true)}>{$t('批量启用')}</button>
-        <button type="button" class="btn btn-outline btn-sm" onclick={() => setSelectedEnabled(false)}>{$t('批量停用')}</button>
+      <button type="button" class="text-xs underline" onclick={() => (selectedIds = new Set())} disabled={togglingSelected}>{$t('清空选择')}</button>
+      {#if canToggleEnableBulk}
+        <button type="button" class="btn btn-outline btn-sm" disabled={togglingSelected} onclick={() => openEnableConfirm(true)} data-testid="batch-enable">{$t('批量启用')}</button>
+        <button type="button" class="btn btn-outline btn-sm" disabled={togglingSelected} onclick={() => openEnableConfirm(false)} data-testid="batch-disable">{$t('批量停用')}</button>
       {/if}
       {#if canDelete}
         <button type="button" class="btn btn-danger btn-sm" onclick={openBatchDeleteConfirm} data-testid="batch-delete">{$t('批量删除')}</button>
@@ -1798,7 +1870,20 @@
                         <span class="progress-bar" style="width: {progressValue(item.row, field)}%"></span>
                       </span>
                     {:else if kind === 'boolean' || kind === 'switch'}
-                      {#if cellText(item.row, field) === $t('是')}
+                      {#if field.name === 'Enable' && isBooleanField(field)}
+                        <!-- 启用/停用：只有 Enable 列可点，只改本行 Enable；其它布尔列保持原展示 -->
+                        <button
+                          type="button"
+                          class="enable-switch"
+                          class:checked={booleanOfRow(item.row, field)}
+                          role="switch"
+                          aria-checked={booleanOfRow(item.row, field)}
+                          aria-label={field.displayName || field.name}
+                          disabled={!canToggleRow(item.row, field) || togglingKeys.has(item.key)}
+                          onclick={() => toggleRowEnabled(item.row, field, !booleanOfRow(item.row, field))}
+                          data-testid={`row-enable-${item.key}`}
+                        ><span class="enable-switch-dot"></span></button>
+                      {:else if cellText(item.row, field) === $t('是')}
                         <span class="cell-success">✓</span>
                       {:else}
                         <span class="cell-muted">✗</span>
@@ -2052,6 +2137,22 @@
   </div>
 {/if}
 
+<!-- 批量启用/停用确认：展示条数，确认前快照选中项与租户作用域 -->
+{#if showEnableConfirm && pendingToggleEnable}
+  <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/50" role="dialog" aria-modal="true" data-testid="batch-enable-confirm">
+    <div class="card m-4 w-full max-w-sm">
+      <h3 class="mb-2 text-lg font-bold">{pendingToggleEnable.enable ? $t('批量启用') : $t('批量停用')}</h3>
+      <p class="mb-6 text-sm" style="color: var(--text-secondary)">
+        {pendingToggleEnable.enable ? $t('确认启用选中的') : $t('确认停用选中的')} {pendingToggleEnable.keys.length} {$t('条记录')}？
+      </p>
+      <div class="flex justify-end gap-3">
+        <button class="btn btn-outline" disabled={togglingSelected} onclick={() => { showEnableConfirm = false; pendingToggleEnable = null; }}>{$t('取消')}</button>
+        <button class="btn btn-primary" disabled={togglingSelected} onclick={() => setSelectedEnabled(pendingToggleEnable!.enable)} data-testid="batch-enable-confirm-ok">{$t('确认')}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 <!-- 删除全部确认：必须输入“删除”；展示与执行都使用打开确认时的筛选快照 -->
 {#if showDeleteAll}
   <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/50" role="dialog" aria-modal="true" data-testid="delete-all-dialog">
@@ -2300,8 +2401,38 @@
     background: var(--primary-weak);
     padding: 8px 12px;
   }
-  .skeleton-line {
+  .enable-switch {
+    display: inline-flex;
+    align-items: center;
+    width: 34px;
     height: 18px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--bg-secondary);
+    vertical-align: middle;
+    transition: background-color 0.15s ease;
+  }
+  .enable-switch.checked {
+    border-color: var(--primary);
+    background: var(--primary);
+  }
+  .enable-switch:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+  .enable-switch-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    transition: transform 0.15s ease;
+  }
+  .enable-switch.checked .enable-switch-dot {
+    transform: translateX(16px);
+  }
+  .skeleton-line {
     border-radius: 4px;
     background: linear-gradient(90deg, var(--bg-secondary) 25%, rgba(148, 163, 184, 0.18) 37%, var(--bg-secondary) 63%);
     background-size: 400% 100%;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DataField } from '@newlifex/cube';
-import { formatDateTime, formatFieldValue, formatJsonText, isColorField, isFileField, isImageField, rawFieldValue, resolveFieldLink, splitMultiValue } from '#lib/utils/format.ts';
+import { booleanOfRow, canToggleEnable, formatDateTime, formatFieldValue, formatJsonText, isBooleanField, isColorField, isFileField, isImageField, rawFieldValue, resolveFieldLink, splitMultiValue, toBooleanValue } from '#lib/utils/format.ts';
 
 describe('展示格式化', () => {
   it('日期时间只截断已有格式，不做时区换算', () => {
@@ -42,5 +42,32 @@ describe('展示格式化', () => {
     expect(formatFieldValue({ name: 'Rate', itemType: 'percent', typeName: 'Double', scale: 1 } as DataField, 0.856)).toBe('85.6%');
     expect(formatFieldValue({ name: 'Amount', itemType: 'money', typeName: 'Decimal' } as DataField, 1234.5)).toBe('¥1,234.50');
     expect(formatFieldValue({ name: 'Size', itemType: 'GMK', typeName: 'Int64' } as DataField, 2048)).toBe('2K');
+  });
+
+  it('行内启用开关只认 Enable 布尔列', () => {
+    const enable = { name: 'Enable', typeName: 'Boolean' } as DataField;
+    const recommend = { name: 'IsRecommend', typeName: 'Boolean' } as DataField;
+    expect(isBooleanField(enable)).toBe(true);
+    expect(isBooleanField({ name: 'Enable', itemType: 'switch' } as DataField)).toBe(true);
+    expect(isBooleanField({ name: 'Name', typeName: 'String' } as DataField)).toBe(false);
+
+    expect(canToggleEnable({ field: enable, key: 7, readOnly: false, canUpdate: true })).toBe(true);
+    expect(canToggleEnable({ field: recommend, key: 7, readOnly: false, canUpdate: true })).toBe(false);
+    expect(canToggleEnable({ field: enable, key: undefined, readOnly: false, canUpdate: true })).toBe(false);
+    expect(canToggleEnable({ field: enable, key: 7, readOnly: true, canUpdate: true })).toBe(false);
+    expect(canToggleEnable({ field: enable, key: 7, readOnly: false, canUpdate: false })).toBe(false);
+    expect(canToggleEnable({ field: { ...enable, readOnly: true } as DataField, key: 7, readOnly: false, canUpdate: true })).toBe(false);
+  });
+
+  it('布尔值归一兼容数字与字符串', () => {
+    expect(toBooleanValue(true)).toBe(true);
+    expect(toBooleanValue(1)).toBe(true);
+    expect(toBooleanValue('True')).toBe(true);
+    expect(toBooleanValue('是')).toBe(true);
+    expect(toBooleanValue(0)).toBe(false);
+    expect(toBooleanValue('false')).toBe(false);
+    expect(toBooleanValue(null)).toBe(false);
+    expect(booleanOfRow({ enable: 1 }, { name: 'Enable' } as DataField)).toBe(true);
+    expect(booleanOfRow({ Enable: false }, { name: 'Enable' } as DataField)).toBe(false);
   });
 });

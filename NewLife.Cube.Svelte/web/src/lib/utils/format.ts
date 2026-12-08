@@ -226,6 +226,55 @@ export function isJsonField(field: DataField): boolean {
   return (field.itemType ?? '').trim().toLowerCase() === 'json';
 }
 
+/** 列表「启用/停用」只允许改 `Enable` 字段，其它布尔列（是否推荐等）保持原展示 */
+export const INLINE_ENABLE_FIELD = 'Enable';
+
+/** 布尔字段判定：Boolean 类型或开关/勾选控件 */
+export function isBooleanField(field: DataField): boolean {
+  if (/\bbool(ean)?\b/i.test(field.typeName ?? '')) return true;
+  const itemType = (field.itemType ?? '').trim().toLowerCase();
+  return itemType === 'boolean' || itemType === 'switch' || itemType === 'checkbox';
+}
+
+/**
+ * 行可切换启用状态：`Enable` 布尔列 + 可写页面 + 存在主键。
+ *
+ * 与后端 `Update` 只改 Enable 的语义一致，其它布尔列不出现开关。
+ */
+export function canToggleEnable(input: {
+  field: DataField;
+  key: unknown;
+  readOnly?: boolean;
+  canUpdate?: boolean;
+}): boolean {
+  const key = input.key;
+  return (
+    isBooleanField(input.field) &&
+    input.field.name === INLINE_ENABLE_FIELD &&
+    !input.field.readOnly &&
+    key !== undefined &&
+    key !== null &&
+    key !== '' &&
+    input.readOnly !== true &&
+    input.canUpdate !== false
+  );
+}
+
+/** 单元格布尔值归一：兼容 true/false、1/0 与 'true'/'false'/'是'/'否' */
+export function toBooleanValue(value: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  if (typeof value === 'string') {
+    return ['true', '1', '是', 'yes', 'on'].includes(value.trim().toLowerCase());
+  }
+  return false;
+}
+
+/** 行数据的布尔展示值：按行原始值归一，供开关控件的选中态使用 */
+export function booleanOfRow(row: Record<string, unknown>, field: DataField): boolean {
+  return toBooleanValue(rawFieldValue(row, field));
+}
+
 /** 格式化 JSON 文本用于只读详情；非法原文原样返回 */
 export function formatJsonText(value: unknown, indent = 2): string {
   if (value === null || value === undefined) return '';
