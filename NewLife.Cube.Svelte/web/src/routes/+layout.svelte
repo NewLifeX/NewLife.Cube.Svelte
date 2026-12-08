@@ -65,6 +65,7 @@
     '/admin/settings': '设置中心',
     '/admin/files': '文件管理',
     '/admin/tools': '系统工具',
+    '/admin/tenantuser/manage': '成员管理',
   };
 
   function tabStorage(): Storage | null {

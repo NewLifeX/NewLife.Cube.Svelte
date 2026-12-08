@@ -12,6 +12,7 @@
   import { toast } from '#lib/stores/toast.ts';
   import { errorMessage } from '#lib/utils/form.ts';
   import { t } from '#lib/utils/i18n.ts';
+  import { buildMemberEntryUrl } from '#lib/utils/tenantMember.ts';
   import {
     apiErrorMessage,
     canReturnToSystemConsole,
@@ -159,6 +160,13 @@
                     </td>
                     <td class="px-3 py-3">{formatTenantTime(item.joinTime)}</td>
                     <td class="px-3 py-3 text-right">
+                      <!-- SPA-63r：所有租户行都提供成员管理入口，当前租户也不例外 -->
+                      <button
+                        type="button"
+                        class="tenant-member-link"
+                        data-testid={`tenant-members-${item.tenantId}`}
+                        onclick={() => goto(buildMemberEntryUrl(item.tenantId))}
+                      >{$t('成员管理')}</button>
                       {#if current}
                         <span class="tenant-muted">{$t('当前租户')}</span>
                       {:else if canSwitchTenant(item, data.currentTenantId)}
@@ -242,5 +250,14 @@
   .tenant-muted {
     font-size: 12px;
     color: var(--text-secondary);
+  }
+  .tenant-member-link {
+    margin-inline-end: 10px;
+    font-size: 12px;
+    color: var(--primary);
+    text-decoration: underline;
+  }
+  .tenant-member-link:hover {
+    text-decoration: none;
   }
 </style>
