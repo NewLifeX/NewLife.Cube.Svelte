@@ -6,6 +6,7 @@
  */
 import type { DataField, FieldError } from '@newlifex/cube';
 import { resolveModelKey, resolveWidget } from '@newlifex/cube';
+import { normalizeCron, validateCron } from './cron.ts';
 import { tx } from './i18n.ts';
 
 /** 数值类型名（小写） */
@@ -80,6 +81,9 @@ export function normalizeFieldValue(field: DataField, value: unknown): unknown {
   if (value === undefined || value === null) return value;
   if (typeof value === 'string' && value.trim() === '') return '';
   if (Array.isArray(value)) return value.map(String).join(',');
+
+  // SPA-34r：Cron 字段提交前把星期缩写归一为数字，避免解析器不认 MON 等写法
+  if ((field.itemType ?? '').trim().toLowerCase() === 'cron') return normalizeCron(String(value));
 
   const widget = resolveWidget(field).widget;
   if (widget === 'lovMulti' || widget === 'checkbox') return splitMulti(value).join(',');
@@ -184,6 +188,13 @@ export function validateFields(fields: DataField[], model: Record<string, unknow
     if ((widget === 'number' || widget === 'mapInput') && !Number.isFinite(Number(value))) {
       errors.push({ field: field.name, message: tx('{0}必须是数字', label) });
       continue;
+    }
+    if ((field.itemType ?? '').trim().toLowerCase() === 'cron') {
+      const cronError = validateCron(String(value));
+      if (cronError) {
+        errors.push({ field: field.name, message: `${label}：${cronError}` });
+        continue;
+      }
     }
     if (widget === 'json') {
       try {

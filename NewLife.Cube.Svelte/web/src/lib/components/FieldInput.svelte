@@ -16,6 +16,7 @@
   import { sanitizeHtml } from '#lib/utils/sanitize.ts';
   import { checkUpload, fileExtension } from '#lib/utils/upload.ts';
   import Icon from '#lib/components/Icon.svelte';
+  import CronEditor from '#lib/components/CronEditor.svelte';
   import { t } from '#lib/utils/i18n.ts';
 
   interface Props {
@@ -35,6 +36,8 @@
   const wt = $derived(mapping.widget);
   const label = $derived(field.displayName || field.name);
   const readOnlyField = $derived(!!field.readOnly || disabled);
+  /** SPA-34r：`itemType=cron` 用专用编辑器，不受共享包控件映射限制 */
+  const isCron = $derived((field.itemType ?? '').trim().toLowerCase() === 'cron');
 
   const isSelect = $derived(['select', 'lov', 'lovMulti', 'mapSelect'].includes(wt));
   const isMulti = $derived(wt === 'lovMulti' || !!mapping.props?.multiple);
@@ -243,6 +246,8 @@
 
 {#if readOnlyField || wt === 'readonly'}
   <span class="readonly-value" data-testid="field-readonly-{field.name}">{readonlyText || '-'}</span>
+{:else if isCron}
+  <CronEditor bind:value />
 {:else if wt === 'area'}
   <div class="flex flex-col gap-1">
     {#each areaOptions as levelOptions, level (level)}

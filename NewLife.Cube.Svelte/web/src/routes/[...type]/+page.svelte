@@ -30,9 +30,10 @@
   import PageSkeleton from '#lib/components/PageSkeleton.svelte';
   import Icon from '#lib/components/Icon.svelte';
   import { applyColumnPrefs, loadColumnPrefs, saveColumnPrefs, type ColumnPrefs } from '#lib/utils/prefs.ts';
-  import { buildSearchParams, isKeywordField, resolveSearchControl } from '#lib/utils/search.ts';
+  import { buildSearchParams, isKeywordField, resolveSearchControl, visibleSearchFields } from '#lib/utils/search.ts';
   import { buildTreeRows, detectTreeField } from '#lib/utils/tree.ts';
   import { buildSubmitData, errorMessage, formatFieldErrors, isFieldRequired, isFieldVisible, normalizeFieldValue, validateFields } from '#lib/utils/form.ts';
+  import { applyQueryDefaults } from '#lib/utils/formDefaults.ts';
   import { booleanOfRow, canToggleEnable, formatFieldValue, formatJsonText, isBooleanField, isColorField, isFileField, isImageField, isJsonField, rawFieldValue, resolveFieldLink } from '#lib/utils/format.ts';
   import { findModelKey, readRowId, resolveFieldModelKey } from '#lib/utils/modelField.ts';
   import { registerAiFillTarget } from '#lib/utils/aiFormBridge.ts';
@@ -41,6 +42,11 @@
   import { checkImport, fileExtension, saveBlob } from '#lib/utils/upload.ts';
   import { normalizeImportReport, toImportErrorCsv, type ImportRowError } from '#lib/utils/importResult.ts';
   import { computeClientStat } from '#lib/utils/stat.ts';
+  import { hasMapSeries, MAP_LOADING_KEY } from '#lib/utils/chinaMap.ts';
+  import { createChartRunner } from '#lib/utils/chartRunner.ts';
+  import { detectPagePurpose, isConclusionField, sortAuditColumns } from '#lib/utils/pagePurpose.ts';
+  import { clampColumnWidth, widthRangeOf } from '#lib/utils/columnWidth.ts';
+  import { measureColumns } from '#lib/utils/columnMeasure.ts';
   import { sanitizeHtml } from '#lib/utils/sanitize.ts';
   import { renderAiMarkdown } from '#lib/utils/aiMarkdown.ts';
   import { t } from '#lib/utils/i18n.ts';
@@ -254,21 +260,35 @@
   const canDevelop = $derived(!!setting.develop && (!!setting.isSystem || isSystemAdmin));
   const selectable = $derived(setting.enableSelect !== false);
   const showFooter = $derived(setting.enableFooter !== false);
-  const showSearch = $derived(setting.enableNavbar !== false && searchFields.length > 0);
-  /** 普通条件与关键字项分开：关键字固定放在动作区，紧邻搜索按钮 */
-  const normalSearchFields = $derived(searchFields.filter((field) => !isKeywordField(field)));
-  const keywordSearchFields = $derived(searchFields.filter(isKeywordField));
+  const showSearch = $derived(setting.enableNavbar !== false && visibleSearchFields(searchFields).length > 0);
+  /** 普通条件与关键字项分开：关键字固定放在动作区，紧邻搜索按钮；hidden 判定的项（如无数据源纯数值列）不渲染 */
+  const normalSearchFields = $derived(visibleSearchFields(searchFields).filter((field) => !isKeywordField(field)));
+  const keywordSearchFields = $derived(visibleSearchFields(searchFields).filter(isKeywordField));
 
   const displayFields = $derived(applyColumnPrefs(listFields, columnPrefs).filter((field) => field.visible !== false));
+
+  /** SPA-66r：审计场景（日志等）按用途排版，结论列前置、详情列给足宽度 */
+  const auditMode = $derived(detectPagePurpose({ entity: entityTitle, route: typePath }) === 'audit');
+  /** 表格实际渲染列：审计页把结论列提到最后（操作列之前），其余页面保持后端顺序 */
+  const tableFields = $derived(auditMode ? sortAuditColumns(displayFields) : displayFields);
+
+  /** 审计页结论列（成功/失败）在表格里的渲染方式：醒目徽章 */
+  function isAuditConclusion(field: DataField): boolean {
+    return auditMode && isConclusionField(field);
+  }
 
   /** 列表含 Boolean 类型 Enable 字段时才提供批量启用/停用（与后端 enableSelect/disableSelect 前置条件一致） */
   const hasEnableField = $derived(displayFields.some((field) => field.name === 'Enable' && isBooleanField(field)));
   /** 批量启停与行内开关同一可写口径：非只读且有修改权限 */
   const canToggleEnableBulk = $derived(!isReadOnly && canEdit && hasEnableField);
 
-  /** 表格最小宽度：固定列按实际宽度，自适应列按 140px 估算，末尾预留操作列 */
+  /** 表格最小宽度：固定列按实际宽度，自适应列按 140px 估算，声明区间的列按下限，末尾预留操作列 */
   const tableMinWidth = $derived(
-    displayFields.reduce((sum, field) => sum + (resolveColumnWidth(field) ?? 140), 0) + (selectable ? 40 : 0) + 200,
+    displayFields.reduce((sum, field) => {
+      const range = widthRange(field);
+      if (range) return sum + range.min;
+      return sum + (resolveColumnWidth(field) ?? 140);
+    }, 0) + (selectable ? 40 : 0) + 200,
   );
 
   const formFields = $derived(isEdit ? (editFields.length ? editFields : addFields) : (addFields.length ? addFields : editFields));
@@ -505,6 +525,11 @@
       const res = await getApi().page.getAction(token.route, 'charts', tenantParams(token));
       if (seq !== chartRequestSeq || !tenantScope.isCurrent(token)) return;
       chartList = Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
+      // 没有图表数据时收起图表入口，避免停留在空的图表视图
+      if (chartList.length === 0 && viewMode === 'chart') {
+        disposeCharts();
+        viewMode = 'table';
+      }
     } catch {
       if (seq === chartRequestSeq && tenantScope.isCurrent(token)) chartList = [];
     }
@@ -560,27 +585,43 @@
     }
   }
 
-  // ── 图表 ──
+  // ── 图表（SPA-30r：入口按数据出现，地图离线渲染） ──
+  /** 图表控制器：探测判定、离线地图注册、option 整形与实例生命周期都集中在 chartRunner */
+  const chartRunner = createChartRunner({ echarts, element: (index) => chartEls[index] });
+  /** 是否已探测到图表数据；无数据时不显示图表按钮，避免每个列表多一个空入口 */
+  const hasCharts = $derived(chartList.length > 0);
+  /** 图表中包含地图系列（需要注册离线中国地图） */
+  const needsChinaMap = $derived(chartRunner.needsMap);
+  let chinaMapReady = $state(false);
+
   function disposeCharts() {
-    for (const inst of chartInstances) inst?.dispose();
-    chartInstances = [];
+    chartRunner.dispose();
+  }
+
+  /** 注册离线中国地图；GeoJSON 随包发布，首次出现地图图表时才加载 */
+  async function ensureChinaMap() {
+    if (await chartRunner.ensureMap()) chinaMapReady = true;
   }
 
   function initCharts() {
-    disposeCharts();
-    chartList.forEach((option, idx) => {
-      const el = chartEls[idx];
-      if (!el) return;
-      const instance = echarts.init(el);
-      instance.setOption(((option as { option?: unknown }).option ?? option) as never);
-      chartInstances.push(instance);
-    });
+    chartRunner.render();
   }
 
   $effect(() => {
+    // 图表数据变化时同步给控制器；地图是否注册完成决定是否先画占位
+    chartRunner.setCharts(chartList);
+    void chartList.length;
     if (viewMode !== 'chart' || chartList.length === 0) return;
-    // 等图表容器渲染完成
+    const waitMap = chartRunner.needsMap && !chinaMapReady;
+    if (waitMap) return;
+    // 等图表容器渲染完成；地图注册完成后 chinaMapReady 变化，本 effect 自动重跑
     requestAnimationFrame(() => initCharts());
+  });
+
+  // 地图系列首次出现时加载离线 GeoJSON 并注册；注册完成后上面的 effect 自动重绘
+  $effect(() => {
+    if (!needsChinaMap || chinaMapReady) return;
+    void ensureChinaMap();
   });
 
   function toggleView() {
@@ -590,9 +631,8 @@
   }
 
   function handleResize() {
-    for (const inst of chartInstances) inst?.resize();
+    chartRunner.resize();
   }
-
   // ── 搜索 / 分页 / 排序 ──
   function handleSearch() {
     pageIndex = 1;
@@ -663,9 +703,12 @@
     formRecordId = undefined;
   }
 
+  /** 新增时从查询参数预填上下文（如租户列表「成员管理」带 tenantId 进入新增表单） */
   function openAdd() {
     isEdit = false;
     clearForm();
+    const patch = applyQueryDefaults(addFields.length ? addFields : editFields, page.url);
+    for (const [key, value] of Object.entries(patch)) formData[key] = value;
     showForm = true;
     takeFormSnapshot();
     applyAiContext({ page: 'form', mode: 'add', id: 0 });
@@ -1396,8 +1439,49 @@
     return !!String(field.view ?? '').trim();
   }
 
-  /** 列宽：共享包按字段类型给出像素数，模板里补上单位 */
+  // ── 列宽：SPA-21s 声明区间的列按内容在最小与最大之间自适应 ──
+  /** 自适应列浮动宽度（px）：CSS min-width/max-width 在表格列上不生效，这里按内容测量后写入 */
+  let autoColumnWidths: Record<string, number> = $state({});
+  let columnMeasureSeq = 0;
+
+  /** 读取列宽区间：兼容 PascalCase/camelCase，非法/逆序时归一 */
+  function widthRange(field: DataField): { min: number; max: number } | null {
+    return widthRangeOf(field as unknown as Record<string, unknown>);
+  }
+
+  /** 测量列内容宽度（SSR/无 DOM 环境直接跳过）；测量与裁剪规则在 columnMeasure 中 */
+  async function measureAutoColumns() {
+    const seq = ++columnMeasureSeq;
+    if (typeof document === 'undefined') return;
+    await tick();
+    if (seq !== columnMeasureSeq) return;
+    const next = measureColumns(displayFields as never, {
+      cellsOf: (column) => document.querySelectorAll<HTMLElement>(`[data-col="${column}"]`),
+    });
+    const changed =
+      Object.keys(next).some((name) => autoColumnWidths[name] !== next[name]) ||
+      Object.keys(next).length !== Object.keys(autoColumnWidths).length;
+    if (changed) autoColumnWidths = next;
+  }
+
+  // 表格渲染完成后测量一次；测量结果变化才写回，避免状态读写循环
+  $effect(() => {
+    const route = typePath;
+    const count = displayRows.length;
+    const fieldSig = displayFields.map((field) => {
+      const range = widthRange(field);
+      return range ? `${field.name}:${range.min}/${range.max}` : '';
+    }).join('|');
+    void route;
+    void count;
+    void fieldSig;
+    void tick().then(() => measureAutoColumns());
+  });
+  /** 列宽：声明区间的列用测量宽度，其余按共享包规则给像素或自适应；审计页结论列固定紧凑宽度 */
   function columnWidth(field: DataField): string {
+    const measured = autoColumnWidths[field.name];
+    if (measured) return `${measured}px`;
+    if (auditMode && isConclusionField(field)) return '96px';
     const width = resolveColumnWidth(field);
     if (typeof width === 'number') return `${width}px`;
     return width || 'auto';
@@ -1447,15 +1531,15 @@
   function leftOffset(index: number): number {
     let offset = canDelete && selectable ? 40 : 0;
     for (let i = 0; i < index; i++) {
-      if (displayFields[i]?.fixed === 'left') offset += resolveColumnWidth(displayFields[i]) ?? 140;
+      if (tableFields[i]?.fixed === 'left') offset += resolveColumnWidth(tableFields[i]) ?? 140;
     }
     return offset;
   }
 
   function rightOffset(index: number): number {
     let offset = 190;
-    for (let i = displayFields.length - 1; i > index; i--) {
-      if (displayFields[i]?.fixed === 'right') offset += resolveColumnWidth(displayFields[i]) ?? 140;
+    for (let i = tableFields.length - 1; i > index; i--) {
+      if (tableFields[i]?.fixed === 'right') offset += resolveColumnWidth(tableFields[i]) ?? 140;
     }
     return offset;
   }
@@ -1692,7 +1776,10 @@
       <button class="btn btn-primary btn-sm" onclick={openAdd} data-testid="add-button">{$t('新增')}</button>
     {/if}
     <button class="btn btn-outline btn-sm" onclick={() => void loadData()} disabled={loading}>{$t('刷新')}</button>
-    <button class="btn btn-outline btn-sm" onclick={toggleView} data-testid="view-toggle">{viewMode === 'table' ? $t('图表') : $t('表格')}</button>
+    {#if hasCharts}
+      <!-- SPA-30r：只在后端确有图表数据时出现图表入口 -->
+      <button class="btn btn-outline btn-sm" onclick={toggleView} data-testid="view-toggle">{viewMode === 'table' ? $t('图表') : $t('表格')}</button>
+    {/if}
     {#if listFields.length}
       <ColumnSetting fields={listFields} prefs={columnPrefs} onChange={(prefs) => { columnPrefs = prefs; saveColumnPrefs(typePath, prefs); }} />
     {/if}
@@ -1767,8 +1854,14 @@
   {#if viewMode === 'chart'}
     <div class="card">
       {#if chartList.length}
-        {#each chartList as _, idx (idx)}
-          <div bind:this={chartEls[idx]} style="width: 100%; height: 380px;" data-testid="chart-item"></div>
+        {#each chartList as option, idx (idx)}
+          {#if needsChinaMap && hasMapSeries(option as Record<string, unknown>) && !chinaMapReady}
+            <div style="width: 100%; height: 380px;" class="grid place-items-center text-sm" data-testid="chart-map-loading">
+              <span style="color: var(--text-secondary)">{$t(MAP_LOADING_KEY)}</span>
+            </div>
+          {:else}
+            <div bind:this={chartEls[idx]} style="width: 100%; height: 380px;" data-testid="chart-item"></div>
+          {/if}
         {/each}
       {:else}
         <p class="py-16 text-center text-sm" style="color: var(--text-secondary)">{$t('暂无数据')}</p>
@@ -1783,7 +1876,7 @@
             {#if canDelete && selectable}
               <th class="w-10 px-3 py-2.5"><input type="checkbox" checked={allSelected} onchange={toggleAll} aria-label={$t('全选')} /></th>
             {/if}
-            {#each displayFields as field, columnIndex (field.name)}
+            {#each tableFields as field, columnIndex (field.name)}
               <th
                 class={field.fixed ? 'col-fixed' : ''}
                 style="width: {columnWidth(field)};text-align: {resolveColumnAlign(field)};{fixedStyle(field, columnIndex)}"
@@ -1803,21 +1896,21 @@
           {#if loading && displayRows.length === 0}
             {#each Array(7) as _, index (index)}
               <tr>
-                <td colspan={displayFields.length + (canDelete && selectable ? 2 : 1)} class="px-3 py-2" aria-hidden="true">
+                <td colspan={tableFields.length + (canDelete && selectable ? 2 : 1)} class="px-3 py-2" aria-hidden="true">
                   <div class="skeleton-line" style="width: {92 - (index % 3) * 7}%"></div>
                 </td>
               </tr>
             {/each}
           {:else if dataError && displayRows.length === 0}
             <tr>
-              <td colspan={displayFields.length + (canDelete && selectable ? 2 : 1)} class="px-3 py-12 text-center" style="color: var(--text-secondary)">
+              <td colspan={tableFields.length + (canDelete && selectable ? 2 : 1)} class="px-3 py-12 text-center" style="color: var(--text-secondary)">
                 <p class="text-sm">{$t('加载失败')}：{dataError}</p>
                 <button type="button" class="btn btn-outline btn-sm mt-3" onclick={() => void loadData()}>{$t('重试')}</button>
               </td>
             </tr>
           {:else if displayRows.length === 0}
             <tr>
-              <td colspan={displayFields.length + (canDelete && selectable ? 2 : 1)} class="px-3 py-14 text-center">
+              <td colspan={tableFields.length + (canDelete && selectable ? 2 : 1)} class="px-3 py-14 text-center">
                 <p class="text-sm font-medium">{$t('还没有数据')}</p>
                 <p class="mt-1 text-xs" style="color: var(--text-secondary)">{$t('试试调整查询条件，或新增第一条数据')}</p>
                 <div class="mt-4 flex justify-center gap-2">
@@ -1843,13 +1936,15 @@
                     />
                   </td>
                 {/if}
-                {#each displayFields as field, columnIndex (field.name)}
+                {#each tableFields as field, columnIndex (field.name)}
                   {@const kind = renderKind(field)}
                   {@const link = cellLink(item.row, field)}
                   {@const raw = rawFieldValue(item.row, field)}
+                  {@const clipped = autoColumnWidths[field.name] !== undefined}
                   <td
                     class="px-3 py-2 {cellClass(field)} {field.fixed ? 'col-fixed' : ''}"
                     style="text-align: {resolveColumnAlign(field)};{fixedStyle(field, columnIndex)}"
+                    data-col={field.name}
                     title={field.title ? String(field.title).replace(/\{(\w+)\}/g, (_, key: string) => String(getFieldValue(item.row, key) ?? '')) : undefined}
                   >
                     {#if treeField && columnIndex === 0}
@@ -1870,7 +1965,15 @@
                         <span class="progress-bar" style="width: {progressValue(item.row, field)}%"></span>
                       </span>
                     {:else if kind === 'boolean' || kind === 'switch'}
-                      {#if field.name === 'Enable' && isBooleanField(field)}
+                      {#if isAuditConclusion(field)}
+                        <!-- SPA-66r：审计页结论列用醒目徽章，成功/失败一眼可见 -->
+                        <span
+                          class="audit-conclusion"
+                          class:audit-conclusion-ok={booleanOfRow(item.row, field)}
+                          class:audit-conclusion-fail={!booleanOfRow(item.row, field)}
+                          data-testid={`audit-conclusion-${item.key}`}
+                        >{$t(booleanOfRow(item.row, field) ? '成功' : '失败')}</span>
+                      {:else if field.name === 'Enable' && isBooleanField(field)}
                         <!-- 启用/停用：只有 Enable 列可点，只改本行 Enable；其它布尔列保持原展示 -->
                         <button
                           type="button"
@@ -1911,6 +2014,9 @@
                       {:else}-{/if}
                     {:else if kind === 'link'}
                       <span class="underline" style="color: var(--primary)">{cellText(item.row, field) || '-'}</span>
+                    {:else if clipped}
+                      <!-- SPA-21s：声明区间的列超出上限时省略，悬浮看全文 -->
+                      <span class="inline-block max-w-full truncate align-middle" title={cellText(item.row, field)}>{cellText(item.row, field) || '-'}</span>
                     {:else}
                       <span class="inline-block max-w-[320px] truncate align-middle" title={cellText(item.row, field)}>{cellText(item.row, field) || '-'}</span>
                     {/if}
@@ -1947,7 +2053,7 @@
             {#if showFooter && statSource}
               <tr class="font-bold" style="background: var(--bg-secondary)">
                 {#if canDelete && selectable}<td class="px-3 py-2"></td>{/if}
-                {#each displayFields as field, index (field.name)}
+                {#each tableFields as field, index (field.name)}
                   <td class="px-3 py-2" style="text-align: {resolveColumnAlign(field)}">
                     {index === 0 ? (isClientStat ? $t('本页合计') : $t('合计')) : statValue(field)}
                   </td>
