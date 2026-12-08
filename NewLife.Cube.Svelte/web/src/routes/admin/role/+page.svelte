@@ -9,8 +9,16 @@
   import { t } from '#lib/utils/i18n.ts';
   import { getApi } from '#lib/api.ts';
   import { toast } from '#lib/stores/toast.ts';
+  import { user } from '#lib/stores/user.ts';
   import { siteTitle } from '#lib/stores/app.ts';
   import StatePage from '#lib/components/StatePage.svelte';
+  import {
+    applyPermissionActionToTree,
+    availableMask,
+    buildPermissionString,
+    lockedMask,
+    type PermissionBatchAction,
+  } from '#lib/utils/permission.ts';
 
   interface PermissionFlag {
     value: number;
@@ -45,6 +53,10 @@
   let error = $state('');
   let keyword = $state('');
   let expanded: Set<number> = $state(new Set());
+  /** SPA-49r：受限模式（租户管理员）只能改动自己拥有的权限位 */
+  let restricted = $state(false);
+  /** 受限模式下当前用户自己拥有的权限位（各菜单取并集，用于兜底与说明） */
+  let owned = $state(0);
 
   const roleLabel = (role: RoleRow) => role.displayName || role.DisplayName || role.name || role.Name || `#${role.id ?? role.Id}`;
 
@@ -108,8 +120,11 @@
     error = '';
     try {
       const res = await getApi().client.get('/Admin/Role/PermissionTree', { params: { roleId } });
-      const data = (res?.data?.data ?? {}) as { tree?: PermissionNode[] };
+      const data = (res?.data?.data ?? {}) as { tree?: PermissionNode[]; restricted?: boolean };
       tree = data.tree ?? [];
+      restricted = data.restricted === true;
+      // 受限模式后端只下发自己拥有的权限位，这里汇总成兜底掩码
+      owned = restricted ? tree.reduce((sum, node) => sum | availableMask(node), 0) : 0;
       const next: Record<number, number> = {};
       const walk = (nodes: PermissionNode[]) => {
         for (const node of nodes) {
@@ -144,15 +159,17 @@
   }
 
   function toggleFlag(node: PermissionNode, value: number) {
+    // 受限模式：后端未下发的位不在 flags 里，这里只拦截已越界的位组合
     const current = granted[node.id] ?? 0;
     granted = { ...granted, [node.id]: current ^ value };
   }
 
   function toggleAll(node: PermissionNode, event: Event) {
     const checked = (event.currentTarget as HTMLInputElement).checked;
-    let mask = 0;
-    for (const flag of node.flags ?? []) mask |= flag.value;
-    granted = { ...granted, [node.id]: checked ? mask : 0 };
+    const mask = availableMask(node, restricted ? owned : undefined);
+    const current = granted[node.id] ?? 0;
+    // 受限模式保留自己没有的位
+    granted = { ...granted, [node.id]: checked ? current | mask : current & ~mask };
   }
 
   function expandAll(open: boolean) {
@@ -163,10 +180,8 @@
     if (!roleId || saving) return;
     saving = true;
     try {
-      const parts = allNodes
-        .filter((node) => (granted[node.id] ?? 0) !== 0)
-        .map((node) => `${node.id}#${granted[node.id] ?? 0}`);
-      await getApi().client.post('/Admin/Role/SavePermission', { roleId, permission: parts.join(',') });
+      const permission = buildPermissionString(granted);
+      await getApi().client.post('/Admin/Role/SavePermission', { roleId, permission });
       toast.success($t('保存成功'));
       await loadTree();
     } catch (e) {
@@ -178,6 +193,17 @@
 
   function display(node: PermissionNode): string {
     return node.displayName || node.name;
+  }
+
+  /** SPA-49r：整菜单批量操作（全部 / 只读 / 清空）。受限模式只动自己拥有的位 */
+  function applyBatch(action: PermissionBatchAction) {
+    if (!tree.length) return;
+    granted = applyPermissionActionToTree(tree, granted, action, restricted ? owned : undefined);
+  }
+
+  /** 受限模式下该节点是否还有不可改动的权限位（用于行内提示） */
+  function hasLocked(node: PermissionNode): boolean {
+    return restricted && lockedMask(node, owned) !== 0;
   }
 </script>
 
@@ -204,19 +230,30 @@
     </div>
   </div>
 
-  {#if error}
-    <StatePage status="500" message={error} compact actionText={$t('重试')} onAction={() => loadRoles()} />
-  {:else}
-    <div class="card p-0">
-      <div class="flex flex-wrap items-center gap-2 border-b px-3 py-2" style="border-color: var(--border)">
-        <input class="input max-w-xs py-1.5 text-xs" bind:value={keyword} placeholder={$t('搜索菜单')} />
-        <button type="button" class="text-xs underline" onclick={() => expandAll(true)}>{$t('全部')}</button>
-        <button type="button" class="text-xs underline" onclick={() => expandAll(false)}>{$t('收起')}</button>
-        <span class="ml-auto text-[11px]" style="color: var(--text-secondary)">
-          {$t('已选择')} {allNodes.filter((node) => (granted[node.id] ?? 0) !== 0).length} / {allNodes.length}
-          {#if changed}<span style="color: var(--warning)"> · {$t('未保存')}</span>{/if}
-        </span>
-      </div>
+      {#if error}
+        <StatePage status="500" message={error} compact actionText={$t('重试')} onAction={() => loadRoles()} />
+      {:else}
+        {#if restricted}
+          <div class="role-restricted" role="status" data-testid="permission-restricted">
+            {$t('当前为受限模式：只能授予自己拥有的权限位，其它权限位保持原状')}
+          </div>
+        {/if}
+        <div class="card p-0">
+          <div class="flex flex-wrap items-center gap-2 border-b px-3 py-2" style="border-color: var(--border)">
+            <input class="input max-w-xs py-1.5 text-xs" bind:value={keyword} placeholder={$t('搜索菜单')} />
+            <button type="button" class="text-xs underline" onclick={() => expandAll(true)}>{$t('全部')}</button>
+            <button type="button" class="text-xs underline" onclick={() => expandAll(false)}>{$t('收起')}</button>
+            <!-- SPA-49r：整菜单快捷操作 -->
+            <span class="ml-2 flex flex-wrap items-center gap-1">
+              <button type="button" class="btn btn-outline btn-sm" disabled={!tree.length} data-testid="permission-all" onclick={() => applyBatch('all')}>{$t('全部权限')}</button>
+              <button type="button" class="btn btn-outline btn-sm" disabled={!tree.length} data-testid="permission-readonly" onclick={() => applyBatch('readonly')}>{$t('只读权限')}</button>
+              <button type="button" class="btn btn-outline btn-sm" disabled={!tree.length} data-testid="permission-clear" onclick={() => applyBatch('clear')}>{$t('清空权限')}</button>
+            </span>
+            <span class="ml-auto text-[11px]" style="color: var(--text-secondary)">
+              {$t('已选择')} {allNodes.filter((node) => (granted[node.id] ?? 0) !== 0).length} / {allNodes.length}
+              {#if changed}<span style="color: var(--warning)"> · {$t('未保存')}</span>{/if}
+            </span>
+          </div>
 
       {#if loading}
         <p class="py-12 text-center text-sm" style="color: var(--text-secondary)">{$t('加载中…')}</p>
@@ -252,17 +289,24 @@
                       {#if mask === 0}
                         <span class="text-[10px]" style="color: var(--text-secondary)">· {$t('未授权')}</span>
                       {/if}
+                      {#if hasLocked(node)}
+                        <span class="text-[10px]" style="color: var(--warning)" title={$t('只能授予自己拥有的权限位')}>· {$t('部分位受限')}</span>
+                      {/if}
                     </span>
                   </td>
                   {#each headerFlags as flag (flag.value)}
+                    {@const editable = (node.flags ?? []).some((item) => item.value === flag.value)}
                     <td class="px-2 py-1.5 text-center">
-                      {#if (node.flags ?? []).some((item) => item.value === flag.value)}
+                      {#if editable}
                         <input
                           type="checkbox"
                           checked={hasFlag(node, flag.value)}
                           aria-label="{display(node)} {flag.name}"
                           onchange={() => toggleFlag(node, flag.value)}
                         />
+                      {:else if restricted && (granted[node.id] ?? 0) & flag.value}
+                        <!-- 受限模式下自己没有的位不显示开关，但保留既有授权 -->
+                        <span class="text-[10px]" style="color: var(--text-secondary)" title={$t('只能授予自己拥有的权限位')}>🔒</span>
                       {:else}
                         <span class="text-[10px]" style="color: var(--text-secondary)">—</span>
                       {/if}
@@ -293,5 +337,14 @@
 <style>
   .admin-page {
     max-width: 1180px;
+  }
+  .role-restricted {
+    margin-bottom: 10px;
+    border: 1px solid var(--warning);
+    border-radius: 6px;
+    background: rgba(245, 158, 11, 0.1);
+    padding: 6px 10px;
+    font-size: 12px;
+    color: var(--warning);
   }
 </style>
