@@ -43,6 +43,28 @@ describe('Cron 表达式编辑器（SPA-34r）', () => {
     expect(describeCron('0 0 9')).toBe('');
   });
 
+  it('前端归一与后端一致：二次归一不变（数字字段不会被吞字符）', () => {
+    // 后端 CronJobController.CronExpression.Normalize 用 \b[A-Za-z]{3}\b，本前端同口径
+    const cases = [
+      '0 0 9 ? * MON',
+      '0 0 9 ? * MON-FRI',
+      '0 0 9 ? * mon,sun',
+      '0 0 9 ? * 1-5',
+      '0 0 9 ? * 1,3,5',
+      '0 0 9 ? * *',
+      '0 0 9 ? * 0-6/2',
+    ];
+    for (const raw of cases) {
+      const once = normalizeCron(raw);
+      const twice = normalizeCron(once);
+      expect(twice, `${raw} → ${once}`).toBe(once);
+    }
+    // 已归一的数字区间不能被吃掉相邻字符
+    expect(normalizeCron('0 0 9 ? * 1-5')).toBe('0 0 9 ? * 1-5');
+    expect(normalizeCron('0 0 9 ? * MON-FRI')).toBe('0 0 9 ? * 1-5');
+    expect(normalizeFieldValue(cronField(), normalizeCron('0 0 9 ? * MON'))).toBe('0 0 9 ? * 1');
+  });
+
   it('归一以后（含星期缩写）的表达式通过校验', () => {
     expect(normalizeFieldValue(cronField(), '0 0 9 ? * MON')).toBe('0 0 9 ? * 1');
     expect(validateCron(normalizeCron('0 0 9 ? * MON'))).toBe('');

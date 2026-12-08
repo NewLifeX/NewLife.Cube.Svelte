@@ -114,9 +114,13 @@ export function cronSegments(expression: string | null | undefined): string[] {
   return CRON_SEGMENTS.map((_, index) => parts[index] ?? '*');
 }
 
-/** 单个 token 归一：英文星期缩写替换为数字，其余原样 */
+/** 单个 token 归一：英文星期缩写（三字母词边界）替换为数字，其余原样。
+ *
+ * 与后端 `CronJobController.CronExpression.Normalize` 的 `\b[A-Za-z]{3}\b` 口径一致：
+ * 已是数字的 token（如 `1-5`）不会被吞掉相邻字符，因此归一结果二次归一不变。
+ */
 function normalizeWeekToken(token: string): string {
-  return token.replace(/[A-Za-z]{3}/g, (word) => {
+  return token.replace(/\b[A-Za-z]{3}\b/g, (word) => {
     const value = WEEK_MAP[word.toUpperCase()];
     return value === undefined ? word : String(value);
   });
