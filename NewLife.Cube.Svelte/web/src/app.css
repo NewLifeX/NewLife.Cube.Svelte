@@ -196,6 +196,29 @@ body {
   text-align: right;
 }
 
+/* 审计页结论列（SPA-66r）：成功/失败用醒目徽章，扫读时先看结论 */
+.audit-conclusion {
+  display: inline-block;
+  min-width: 44px;
+  border-radius: 999px;
+  padding: 1px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  white-space: nowrap;
+}
+.audit-conclusion-ok {
+  background: rgba(22, 163, 74, 0.12);
+  color: var(--success);
+  border: 1px solid rgba(22, 163, 74, 0.3);
+}
+.audit-conclusion-fail {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--danger);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
 /* 虚拟列标记 */
 .virtual-mark {
   margin-inline-start: 4px;
