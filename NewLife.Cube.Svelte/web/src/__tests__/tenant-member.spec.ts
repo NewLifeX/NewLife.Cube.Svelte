@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { DataField } from '@newlifex/cube';
-import { applyQueryDefaults } from '#lib/utils/formDefaults.ts';
+import { applyQueryDefaults, memberFormDefaults } from '#lib/utils/formDefaults.ts';
 import {
   buildMemberEntryUrl,
+  canLoadMembers,
+  fetchTenantMembers,
   formatMemberTime,
   memberGuard,
   readMemberTenantId,
@@ -52,5 +54,18 @@ describe('成员管理入口（SPA-63r）', () => {
     // 映射字段落到关联键
     const mapped = [{ name: 'RoleName', mapField: 'RoleId', typeName: 'Int32' } as DataField];
     expect(applyQueryDefaults(mapped, { roleId: '4' })).toEqual({ RoleId: '4' });
+  });
+
+  it('成员页新增行预填 tenantId；无参数时禁用加载与加入', async () => {
+    // 成员页用自己的加入行，从路由 query 取 tenantId
+    expect(memberFormDefaults(new URL('/admin/tenantuser/manage?tenantId=21', 'http://localhost'))).toEqual({ tenantId: 21 });
+    expect(memberFormDefaults({ TenantId: '7' })).toEqual({ tenantId: 7 });
+    expect(memberFormDefaults(new URL('/admin/tenantuser/manage', 'http://localhost'))).toEqual({ tenantId: 0 });
+    expect(memberFormDefaults({ tenantId: 'abc' })).toEqual({ tenantId: 0 });
+
+    expect(canLoadMembers(0)).toBe(false);
+    expect(canLoadMembers(21)).toBe(true);
+    // 无 tenantId 时不发请求：直接返回空列表（后端会 500「请从租户页面进入成员管理」）
+    await expect(fetchTenantMembers(0)).resolves.toEqual([]);
   });
 });

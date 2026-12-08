@@ -91,3 +91,20 @@ export function applyQueryDefaults(
   }
   return patch;
 }
+
+/**
+ * 成员页新增表单的顶行预填（SPA-63r）。
+ *
+ * 成员页使用自有的加入行（用户 + 角色 + 加入按钮），不走实体新增表单，
+ * 但同样要带上路由里的 `tenantId`：从租户列表「成员管理」进入时直接落到该租户，
+ * 顶部 tab 无参数进入时为空并由页面给出提示。
+ *
+ * @param query 查询参数（URLSearchParams / page.url / 纯对象均可）
+ * @returns `{ tenantId }`；无有效租户编号时 tenantId 为 0
+ */
+export function memberFormDefaults(query: string | URL | QueryDefaultsSource | null | undefined): { tenantId: number } {
+  const map = toQueryMap(query);
+  const raw = map.tenantId ?? map.tenantid ?? map.TenantId ?? '';
+  const id = Number(String(raw).trim());
+  return { tenantId: Number.isSafeInteger(id) && id > 0 ? id : 0 };
+}

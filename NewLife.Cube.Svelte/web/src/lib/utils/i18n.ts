@@ -810,6 +810,11 @@ const DICT: Record<string, [string, string?]> = {
   '租户管理员不可移除': ['The tenant administrator cannot be removed'],
   '当前用户': ['Current user'],
   '处理中...': ['Working...'],
+  '请从租户页面进入成员管理': ['Open tenant members from the tenant page'],
+  '成员列表按租户隔离，请先在「我的租户」中选择一个租户再进入。': [
+    'Member lists are scoped to a tenant. Pick a tenant in "My tenants" and open members from there.',
+    'قائمة الأعضاء مرتبطة بمستأجر. اختر مستأجرًا من "مستأجري" ثم افتح الأعضاء من هناك.',
+  ],
   // SPA-66r 审计场景
   '详细': ['Details'],
   '（中断）': [' (interrupted)'],

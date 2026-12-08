@@ -110,24 +110,23 @@ export function buildMemberEntryUrl(tenantId: unknown): string {
 /**
  * 拉取租户成员（自动翻页，最多 50 页）。
  *
- * 后端列表接口仍分页，只取第一页会把成员当成全部。
+ * 后端列表接口仍分页，只取第一页会把成员当成全部；
+ * 「首个不满页或空页即停」，空列表时不会因为 `totalCount` 缺失而重复请求 50 次。
  *
- * @param tenantId 租户编号；0 表示由后端按当前租户模式推断
+ * @param tenantId 租户编号；必须 > 0（后端无 tenantId 会抛「请从租户页面进入成员管理」）
  * @param pageSize 每页条数
  * @returns 成员列表
  */
 export async function fetchTenantMembers(tenantId: number, pageSize = 200): Promise<TenantMember[]> {
   const id = normalizeTenantId(tenantId);
+  if (id <= 0) return [];
   const rows: Record<string, unknown>[] = [];
   for (let pageIndex = 1; pageIndex <= 50; pageIndex++) {
-    const params: Record<string, unknown> = { pageIndex, pageSize };
-    if (id > 0) params.tenantId = id;
-    const res = await getApi().page.getList('/Admin/TenantUser', params);
+    const res = await getApi().page.getList('/Admin/TenantUser', { tenantId: id, pageIndex, pageSize });
     const chunk = Array.isArray(res?.data) ? (res.data as Record<string, unknown>[]) : [];
+    if (chunk.length === 0) break;
     rows.push(...chunk);
-    const total = Number((res as { page?: { totalCount?: number } } | undefined)?.page?.totalCount ?? 0);
     if (chunk.length < pageSize) break;
-    if (total > 0 && rows.length >= total) break;
   }
   return rows.map(toTenantMember).filter((item): item is TenantMember => item !== null);
 }
@@ -135,15 +134,16 @@ export async function fetchTenantMembers(tenantId: number, pageSize = 200): Prom
 /**
  * 加入成员：一次写入用户与租户角色。
  *
- * @param tenantId 租户编号
+ * 后端 `AddMember` 在 tenantId 缺失时抛「请选择租户」，管理后台模式下必须带租户编号。
+ *
+ * @param tenantId 租户编号（必须 > 0）
  * @param userId 用户编号
  * @param roleIds 角色编号列表
  */
 export async function addTenantMember(tenantId: number, userId: number, roleIds: number[] = []): Promise<void> {
-  if (!userId) throw new Error('invalid userId');
   const id = normalizeTenantId(tenantId);
-  // 租户模式后端以当前租户为准，tenantId 可变通为 0；管理后台模式必须给出租户
-  if (id <= 0 && tenantId !== 0) throw new Error('invalid tenantId');
+  if (id <= 0) throw new Error('invalid tenantId');
+  if (!userId) throw new Error('invalid userId');
   await getApi().client.post('/Admin/TenantUser/AddMember', undefined, {
     params: { tenantId: id, userId, roleIds: roleIds.join(',') },
   });
@@ -180,4 +180,17 @@ export function memberGuard(row: TenantMember, managerId: number, selfId: number
   if (managerId > 0 && row.userId === managerId) return 'admin';
   if (selfId > 0 && row.userId === selfId) return 'self';
   return null;
+}
+
+/**
+ * 成员页是否可加载：必须带有效 `tenantId`。
+ *
+ * 后端 `TenantUserController.Index()` 在 `tenantId <= 0` 时直接抛
+ * 「请从租户页面进入成员管理」，前端据此禁用页面而不是发一次注定失败的请求。
+ *
+ * @param tenantId 路由上的租户编号
+ * @returns 是否可加载成员
+ */
+export function canLoadMembers(tenantId: number): boolean {
+  return normalizeTenantId(tenantId) > 0;
 }
