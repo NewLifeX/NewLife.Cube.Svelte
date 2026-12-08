@@ -16,6 +16,7 @@
   import UserSearchSelect from '#lib/components/UserSearchSelect.svelte';
   import {
     addTenantMember,
+    canLoadMembers,
     fetchTenantMembers,
     memberGuard,
     readMemberTenantId,
@@ -31,8 +32,10 @@
   let keyword = $state('');
   let userId: number | undefined = $state(undefined);
 
-  /** 租户由 URL 固定；0 表示租户模式由后端推断 */
+  /** 租户由 URL 固定；成员页必须带 tenantId，否则后端会拒绝加载 */
   const tenantId = $derived(readMemberTenantId(page.url));
+  /** 顶部 tab 无参数进入时不发请求，直接提示从租户页进入 */
+  const loadable = $derived(canLoadMembers(tenantId));
   const selfId = $derived(Number($user?.id ?? 0) || 0);
 
   const filtered = $derived.by(() => {
@@ -46,6 +49,12 @@
   }
 
   async function load() {
+    if (!canLoadMembers(tenantId)) {
+      members = [];
+      error = '';
+      loading = false;
+      return;
+    }
     loading = true;
     error = '';
     try {
@@ -140,10 +149,24 @@
       <label class="mb-1 block text-xs" style="color: var(--text-secondary)" for="member-user">{$t('用户')}</label>
       <UserSearchSelect id="member-user" bind:value={userId} placeholder={$t('请输入用户名')} testId="member-user" />
     </div>
-    <button class="btn btn-primary btn-sm" disabled={acting || !userId} data-testid="member-add-submit" onclick={addMember}>
+    <div class="min-w-[120px]">
+      <label class="mb-1 block text-xs" style="color: var(--text-secondary)" for="member-tenant">{$t('租户')}</label>
+      <input id="member-tenant" class="input" type="text" readonly value={tenantId > 0 ? `#${tenantId}` : ''} data-testid="member-tenant" />
+    </div>
+    <button class="btn btn-primary btn-sm" disabled={acting || !userId || !loadable} data-testid="member-add-submit" onclick={addMember}>
       {acting ? $t('处理中...') : $t('加入成员')}
     </button>
   </div>
+
+  {#if !loadable}
+    <div class="card mb-3" role="status" data-testid="member-need-tenant">
+      <p class="text-sm font-medium">{$t('请从租户页面进入成员管理')}</p>
+      <p class="mt-1 text-xs" style="color: var(--text-secondary)">
+        {$t('成员列表按租户隔离，请先在「我的租户」中选择一个租户再进入。')}
+      </p>
+      <button class="btn btn-primary btn-sm mt-3" onclick={() => goto('/account/tenants')}>{$t('我的租户')}</button>
+    </div>
+  {/if}
 
   {#if error}
     <div role="alert" class="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-600">{error}</div>

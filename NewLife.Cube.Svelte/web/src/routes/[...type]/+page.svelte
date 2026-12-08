@@ -139,6 +139,8 @@
   let setting: PageSettingExt = $state({});
   let pkField = $state('Id');
   let entityTitle = $state('');
+  /** 实体原始类型名（`/meta.entity.name`，如 Log），用于按用途判定页面，不能用本地化显示名 */
+  let entityName = $state('');
 
   let columnPrefs: ColumnPrefs = $state({ hidden: [], order: [] });
   let treeField = $state<string | undefined>(undefined);
@@ -268,13 +270,13 @@
   const displayFields = $derived(applyColumnPrefs(listFields, columnPrefs).filter((field) => field.visible !== false));
 
   /** SPA-66r：审计场景（日志等）按用途排版，结论列前置、详情列给足宽度 */
-  const auditMode = $derived(detectPagePurpose({ entity: entityTitle, route: typePath }) === 'audit');
+  const auditMode = $derived(detectPagePurpose({ entity: entityName, route: typePath }) === 'audit');
   /** 表格实际渲染列：审计页把结论列提到最后（操作列之前），其余页面保持后端顺序 */
   const tableFields = $derived(auditMode ? sortAuditColumns(displayFields) : displayFields);
 
   /** 审计页结论列（成功/失败）在表格里的渲染方式：醒目徽章 */
   function isAuditConclusion(field: DataField): boolean {
-    return auditMode && isConclusionField(field);
+    return isConclusionField(field, auditMode);
   }
 
   /** 列表含 Boolean 类型 Enable 字段时才提供批量启用/停用（与后端 enableSelect/disableSelect 前置条件一致） */
@@ -430,6 +432,7 @@
       setting = metaSetting;
       pkField = meta.entity?.primaryKey || 'Id';
       entityTitle = meta.entity?.displayName || meta.entity?.name || '';
+      entityName = meta.entity?.name || '';
       listFields = meta.list ?? [];
       addFields = meta.addForm ?? meta.editForm ?? [];
       editFields = meta.editForm ?? meta.addForm ?? [];
@@ -1449,19 +1452,51 @@
     return widthRangeOf(field as unknown as Record<string, unknown>);
   }
 
-  /** 测量列内容宽度（SSR/无 DOM 环境直接跳过）；测量与裁剪规则在 columnMeasure 中 */
-  async function measureAutoColumns() {
-    const seq = ++columnMeasureSeq;
+  /**
+   * 测量列内容宽度（SSR/无 DOM 环境直接跳过）；测量与裁剪规则在 columnMeasure 中。
+   *
+   * - 一次 `querySelectorAll('[data-col]')` 后按列名分组，避免每列全表查询；
+   * - 测量期间临时把列宽撑到下限，否则短内容列会被表格夹紧在当前宽度、永远量不到 minWidth；
+   * - 未声明区间的列不参与。
+   */
+  function measureAutoColumns() {
     if (typeof document === 'undefined') return;
-    await tick();
-    if (seq !== columnMeasureSeq) return;
+    const root = document.querySelector<HTMLElement>('[data-testid="data-table"]');
+    if (!root) return;
+    const groups = new Map<string, HTMLElement[]>();
+    root.querySelectorAll<HTMLElement>('[data-col]').forEach((cell) => {
+      const column = cell.dataset.col ?? '';
+      if (!column) return;
+      const list = groups.get(column);
+      if (list) list.push(cell);
+      else groups.set(column, [cell]);
+    });
     const next = measureColumns(displayFields as never, {
-      cellsOf: (column) => document.querySelectorAll<HTMLElement>(`[data-col="${column}"]`),
+      queryCells: () => groups,
+      applyMinWidth: (cells, minWidth) => {
+        // 只撑下限：上限之上的内容由单元格省略号截断，不需要测更宽
+        for (let index = 0; index < cells.length; index++) {
+          const cell = cells[index] as HTMLElement | undefined;
+          if (!cell) continue;
+          cell.style.minWidth = `${minWidth}px`;
+        }
+      },
     });
     const changed =
       Object.keys(next).some((name) => autoColumnWidths[name] !== next[name]) ||
       Object.keys(next).length !== Object.keys(autoColumnWidths).length;
     if (changed) autoColumnWidths = next;
+  }
+
+  /** 用 rAF 去抖：同一帧内多次数据/列变化只测量一次 */
+  let measureFrame = 0;
+  function scheduleMeasure() {
+    if (typeof window === 'undefined') return;
+    if (measureFrame) cancelAnimationFrame(measureFrame);
+    measureFrame = requestAnimationFrame(() => {
+      measureFrame = 0;
+      void tick().then(() => measureAutoColumns());
+    });
   }
 
   // 表格渲染完成后测量一次；测量结果变化才写回，避免状态读写循环
@@ -1475,13 +1510,14 @@
     void route;
     void count;
     void fieldSig;
-    void tick().then(() => measureAutoColumns());
+    scheduleMeasure();
   });
+
   /** 列宽：声明区间的列用测量宽度，其余按共享包规则给像素或自适应；审计页结论列固定紧凑宽度 */
   function columnWidth(field: DataField): string {
     const measured = autoColumnWidths[field.name];
     if (measured) return `${measured}px`;
-    if (auditMode && isConclusionField(field)) return '96px';
+    if (auditMode && isConclusionField(field, true)) return '96px';
     const width = resolveColumnWidth(field);
     if (typeof width === 'number') return `${width}px`;
     return width || 'auto';
@@ -1528,6 +1564,7 @@
   /** 当前行可用的自定义行操作（请求型按钮携带单行主键） */
   const rowActions = $derived(toolbarItems.filter((item) => item.kind === 'request' || item.kind === 'custom'));
 
+  /** 固定列 sticky 偏移：审计页结论列会被移到末列，偏移按列顺序累加，必须与 `tableFields` 同序 */
   function leftOffset(index: number): number {
     let offset = canDelete && selectable ? 40 : 0;
     for (let i = 0; i < index; i++) {
@@ -1544,6 +1581,12 @@
     return offset;
   }
 
+  /**
+   * 固定列 sticky 偏移。
+   *
+   * 审计页会把结论列移到末列；存在任一固定列时 `sortAuditColumns` 保证不重排，
+   * 因此 `tableFields` 与实际渲染顺序始终一致，偏移不会错位。
+   */
   function fixedStyle(field: DataField, index: number): string {
     if (field.fixed === 'left') return `left:${leftOffset(index)}px`;
     if (field.fixed === 'right') return `right:${rightOffset(index)}px`;
