@@ -4,12 +4,17 @@
  * 判定顺序与共享包一致：`lovCode` / `dataSource` → 布尔 / 枚举 / Map → CLR 类型。
  * 有数据源的整型字段必须渲染下拉，不能落成数值区间。
  * 区间控件支持共享包预设的 `kind=range`，也兼容后端常见的 `dtStart/dtEnd`、`Start/End`、`Min/Max` 成对字段。
+ *
+ * SPA-20r：外键搜索项不得退化成数字区间——
+ * 有 `dataSource` 走下拉；有 `mapProvider` 但无数据源时走远程模糊搜索（`map`）；
+ * 无数据源、无映射的纯数值列直接不渲染（`hidden`）。
  */
 import type { DataField } from '@newlifex/cube';
 import { resolveWidget } from '@newlifex/cube';
 import { tx } from './i18n.ts';
+import { readMapProvider } from './mapProvider.ts';
 
-/** 搜索控件类型 */
+/** 搜索控件类型；`hidden` 表示该查询项按约定不渲染 */
 export type SearchControl =
   | 'keyword'
   | 'text'
@@ -23,7 +28,25 @@ export type SearchControl =
   | 'user'
   | 'area'
   | 'lov'
-  | 'lovMulti';
+  | 'lovMulti'
+  | 'map'
+  | 'hidden';
+
+/** 数值类型名（小写），与表单提交归一化同口径 */
+const NUMERIC_TYPES = new Set([
+  'int16',
+  'int32',
+  'int64',
+  'uint16',
+  'uint32',
+  'uint64',
+  'byte',
+  'sbyte',
+  'single',
+  'double',
+  'decimal',
+  'float',
+]);
 
 /** 是否关键字字段 */
 export function isKeywordField(field: DataField): boolean {
@@ -99,6 +122,13 @@ export function resolveSearchControl(field: DataField, fields: DataField[] = [])
   // 大基数关联（用户等）：远程模糊选择，提交关联编号
   if (isUserField(field)) return { control: 'user' };
 
+  // 关联表映射：有关联表信息时不渲染数字区间，按数据源/远程搜索区分
+  const provider = readMapProvider(field);
+  if (provider) {
+    if (hasDataSource(field)) return { control: isMultipleField(field) ? 'multi' : 'select', end };
+    return { control: 'map' };
+  }
+
   if (end) {
     if (widget === 'date' || widget === 'datetime') return { control: 'dateRange', end };
     if (widget === 'number' || widget === 'mapInput') return { control: 'numberRange', end };
@@ -112,9 +142,22 @@ export function resolveSearchControl(field: DataField, fields: DataField[] = [])
   if (hasDataSource(field)) return { control: isMultipleField(field) ? 'multi' : 'select', end };
   if (widget === 'switch') return { control: 'bool' };
   if (widget === 'date' || widget === 'datetime') return { control: 'date', end };
-  if (widget === 'number' || widget === 'mapInput') return { control: 'number', end };
+  if (widget === 'number' || widget === 'mapInput') {
+    // 无数据源、无映射的纯数值列：区间查询对运维无意义，按约定不提供该搜索项
+    return { control: 'hidden' };
+  }
   if (widget === 'select') return { control: isMultipleField(field) ? 'multi' : 'select', end };
   return { control: 'text', end };
+}
+
+/**
+ * 过滤可渲染的搜索项。
+ *
+ * @param fields 搜索字段元数据
+ * @returns 去掉 `hidden` 判定后的字段；关键字项保留
+ */
+export function visibleSearchFields(fields: DataField[]): DataField[] {
+  return (fields ?? []).filter((field) => resolveSearchControl(field, fields).control !== 'hidden');
 }
 
 /** 值是否为空（用于剔除空条件） */

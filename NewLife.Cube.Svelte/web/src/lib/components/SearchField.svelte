@@ -9,6 +9,7 @@
   import { createAreaCascade, resolveWidget } from '@newlifex/cube';
   import { getApi } from '#lib/api.ts';
   import UserSearchSelect from '#lib/components/UserSearchSelect.svelte';
+  import MapSelect from '#lib/components/MapSelect.svelte';
   import { t } from '#lib/utils/i18n.ts';
   import { hasDataSource, resolveSearchControl, toSearchArray } from '#lib/utils/search.ts';
 
@@ -201,6 +202,15 @@
       id="search-{field.name}"
       bind:value={model[field.name]}
       placeholder={$t('请输入用户名')}
+      testId="search-{field.name}"
+    />
+  {:else if descriptor.control === 'map'}
+    <!-- SPA-20r：有关联表但行数超限，远程模糊检索后提交关联键 -->
+    <MapSelect
+      id="search-{field.name}"
+      {field}
+      bind:value={model[field.name]}
+      placeholder={`${$t('请输入')}${$t(label)}`}
       testId="search-{field.name}"
     />
   {:else if descriptor.control === 'area'}
