@@ -3,15 +3,17 @@
    * 文件管理：浏览、上传、下载、删除、压缩/解压、复制/粘贴/移动。
    *
    * 端点：GET /api/Admin/File?r=，POST /api/Admin/File/{Upload|Delete|Compress|Decompress|Copy|Paste|Move|Download}。
-   * 动作类接口是 MVC 常规路由（不带 /api），这里用 fetch 绝对地址调用，避免被 API 前缀重写。
+   * 动作类接口同样走 /api 前缀；所有简单参数放查询串，文件上传本体放 FormData。
    */
   import { onMount } from 'svelte';
   import { t } from '#lib/utils/i18n.ts';
   import { siteTitle } from '#lib/stores/app.ts';
   import { getApi } from '#lib/api.ts';
   import { toast } from '#lib/stores/toast.ts';
-  import { filenameFromDisposition, saveBlob } from '#lib/utils/upload.ts';
+  import { saveBlob } from '#lib/utils/upload.ts';
   import { validateEntryName } from '#lib/utils/fileEntry.ts';
+  import { cancelFileEntry, clearFileClipboard, copyFileEntry, pasteFileEntry, type FileClipboardTransport } from '#lib/utils/fileClipboard.ts';
+  import { downloadFile, postFileAction, postFileUpload } from '#lib/utils/fileHttp.ts';
   import StatePage from '#lib/components/StatePage.svelte';
 
   interface FileItem {
@@ -144,40 +146,48 @@
     }
   }
 
-  async function postForm(url: string, params: Record<string, string>, file?: File): Promise<unknown> {
-    const token = getApi().tokenManager.getToken();
-    const body = new FormData();
-    for (const [key, value] of Object.entries(params)) body.append(key, value);
-    if (file) body.append('file', file);
-    const response = await fetch(absolute(url), {
-      method: 'POST',
-      credentials: 'include',
-      headers: token ? { Authorization: token } : {},
-      body,
-    });
-    const contentType = response.headers.get('content-type') ?? '';
-    if (contentType.includes('application/json')) {
-      const json = (await response.json().catch(() => null)) as { code?: number; message?: string; data?: unknown } | null;
-      if (json?.code && json.code !== 0) throw new Error(json.message || $t('操作失败'));
-      return json?.data;
-    }
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return null;
-  }
+  /** 统一注入当前访问令牌 */
+  const requestContext = () => ({ token: getApi().tokenManager.getToken() });
 
-  async function run(label: string, url: string, params: Record<string, string>, file?: File) {
-    if (busy) return;
+  /** 统一处理忙状态、成功提示、刷新与失败提示；返回是否成功 */
+  async function execute(label: string, action: () => Promise<void>, refresh = true): Promise<boolean> {
+    if (busy) return false;
     busy = true;
     try {
-      await postForm(url, params, file);
+      await action();
       toast.success(`${label}：${$t('操作成功')}`);
-      await load();
+      if (refresh) await load();
+      return true;
     } catch (e) {
       toast.error(`${label}：${e instanceof Error ? e.message : $t('操作失败')}`);
+      return false;
     } finally {
       busy = false;
     }
   }
+
+  async function run(label: string, url: string, params: Record<string, string>) {
+    await execute(label, () => postFileAction(url, params, requestContext()).then(() => undefined));
+  }
+
+  /** 文件剪贴板端点；后端动作类接口同样走 /api 前缀，返回统一 JSON 信封 */
+  const clipboardTransport: FileClipboardTransport = {
+    copy: async (r, f) => {
+      await postFileAction('/api/Admin/File/Copy', { r, f }, requestContext());
+    },
+    paste: async (r) => {
+      await postFileAction('/api/Admin/File/Paste', { r }, requestContext());
+    },
+    move: async (r) => {
+      await postFileAction('/api/Admin/File/Move', { r }, requestContext());
+    },
+    cancel: async (r, f) => {
+      await postFileAction('/api/Admin/File/CancelCopy', { r, f }, requestContext());
+    },
+    clear: async (r) => {
+      await postFileAction('/api/Admin/File/ClearClipboard', { r }, requestContext());
+    },
+  };
 
   function chooseFile() {
     fileInput?.click();
@@ -205,8 +215,8 @@
     const name = dialog.value.trim();
     nameSubmitting = true;
     try {
-      if (dialog.mode === 'mkdir') await postForm('/api/Admin/File/Mkdir', { r: path, name });
-      else await postForm('/api/Admin/File/Rename', { r: dialog.target?.FullName || '', name });
+      if (dialog.mode === 'mkdir') await postFileAction('/api/Admin/File/Mkdir', { r: path, name }, requestContext());
+      else await postFileAction('/api/Admin/File/Rename', { r: dialog.target?.FullName || '', name }, requestContext());
       toast.success(dialog.mode === 'mkdir' ? $t('文件夹已创建') : $t('重命名成功'));
       nameDialog = null;
       await load();
@@ -222,40 +232,61 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    await run($t('上传'), '/api/Admin/File/Upload', { r: path }, file);
+    await execute($t('上传'), () => postFileUpload('/api/Admin/File/Upload', { r: path }, file, requestContext()).then(() => undefined));
   }
 
-  function copy(item: FileItem) {
-    clipboard = item.FullName;
-    toast.info(`${$t('复制')}：${item.Name}`);
+  /** 复制到服务端剪贴板；失败时清空本地标记，避免按钮显示的服务端状态已失效 */
+  async function copy(item: FileItem) {
+    if (busy) return;
+    busy = true;
+    try {
+      clipboard = await copyFileEntry(clipboardTransport, path, item.FullName);
+      toast.info(`${$t('复制')}：${item.Name}`);
+    } catch (e) {
+      clipboard = '';
+      toast.error(`${$t('复制')}：${e instanceof Error ? e.message : $t('操作失败')}`);
+    } finally {
+      busy = false;
+    }
   }
 
+  /** 粘贴或移动服务端剪贴板内容到当前目录 */
   async function paste(move: boolean) {
     if (!clipboard) {
       toast.warning($t('请先复制文件或目录'));
       return;
     }
-    await run(move ? $t('移动') : $t('粘贴'), move ? '/api/Admin/File/Move' : '/api/Admin/File/Paste', { r: path });
-    clipboard = '';
+    const ok = await execute(move ? $t('移动') : $t('粘贴'), () =>
+      pasteFileEntry(clipboardTransport, path, move).then(() => undefined),
+    );
+    if (ok) clipboard = '';
+  }
+
+  /** 从服务端剪贴板移除当前项 */
+  async function cancelCopy() {
+    if (!clipboard) return;
+    const ok = await execute(
+      $t('取消复制'),
+      () => cancelFileEntry(clipboardTransport, path, clipboard).then(() => undefined),
+      false,
+    );
+    if (ok) clipboard = '';
+  }
+
+  /** 清空服务端剪贴板 */
+  async function clearClipboard() {
+    if (!clipboard) return;
+    const ok = await execute($t('清空剪贴板'), () => clearFileClipboard(clipboardTransport, path).then(() => undefined), false);
+    if (ok) clipboard = '';
   }
 
   async function download(item: FileItem) {
+    if (busy) return;
     busy = true;
     try {
-      const token = getApi().tokenManager.getToken();
-      const response = await fetch(absolute('/api/Admin/File/Download'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          ...(token ? { Authorization: token } : {}),
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({ r: item.FullName }).toString(),
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const blob = await response.blob();
-      const name = filenameFromDisposition(response.headers.get('content-disposition')) || `${item.Name}.zip`;
-      saveBlob(blob, name);
+      const file = await downloadFile('/api/Admin/File/Download', { r: item.FullName }, requestContext());
+      const name = file.filename || item.Name;
+      saveBlob(file.blob, name);
       toast.success(`${$t('下载')}：${name}`);
     } catch (e) {
       toast.error(`${$t('下载')}：${e instanceof Error ? e.message : $t('操作失败')}`);
@@ -303,7 +334,11 @@
         </nav>
         <input class="input ml-auto max-w-56 py-1 text-xs" bind:value={keyword} placeholder={$t('搜索')} />
         {#if clipboard}
-          <span class="rounded bg-indigo-50 px-2 py-1 text-[11px] text-indigo-600">{$t('复制')}：{clipboard}</span>
+          <span class="inline-flex items-center gap-2 rounded bg-indigo-50 px-2 py-1 text-[11px] text-indigo-600">
+            <span>{$t('复制')}：{clipboard}</span>
+            <button type="button" class="underline" disabled={busy} onclick={cancelCopy}>{$t('取消复制')}</button>
+            <button type="button" class="underline" disabled={busy} onclick={clearClipboard}>{$t('清空剪贴板')}</button>
+          </span>
         {/if}
       </div>
 
@@ -345,7 +380,7 @@
                       {:else}
                         <button type="button" class="underline" disabled={busy} onclick={() => download(item)}>{$t('下载')}</button>
                       {/if}
-                      <button type="button" class="underline" onclick={() => copy(item)}>{$t('复制')}</button>
+                      <button type="button" class="underline" disabled={busy} onclick={() => copy(item)}>{$t('复制')}</button>
                       <button type="button" class="underline" onclick={() => openRename(item)}>{$t('重命名')}</button>
                       <button type="button" class="underline text-amber-600" disabled={busy} onclick={() => run($t('压缩'), '/api/Admin/File/Compress', { r: item.FullName })}>{$t('压缩')}</button>
                       {#if item.Name.toLowerCase().endsWith('.zip') || item.Name.toLowerCase().endsWith('.rar') || item.Name.toLowerCase().endsWith('.7z')}
