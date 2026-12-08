@@ -77,33 +77,79 @@ export function isUserProvider(provider: MapProviderMeta | null | undefined): bo
 }
 
 /**
- * 关联表列表接口地址。
+ * 实体所属区域：`{ entity, area }`。
  *
- * 实测（主仓后端 7116）：`/api/Admin/Tenant?q=&pageSize=20`、`/api/Admin/Department`、
- * `/api/Admin/Role` 均返回 `{ code: 0, data: [...] }` 且 `q` 生效（`q=zzz` 返回空），
- * 用户实体走 `/Cube/UserSearch` 专用模糊检索。
- * 这里统一走 `Admin` 区域下的实体控制器列表接口；实体若不在 Admin 区域（例如 Cube 区域的
- * `CronJob`）该地址会 404，调用方需按 {@link mapSearchUrl} 的返回结果降级为不渲染远程搜索。
+ * 后端 `/meta.mapProvider` 只下发实体名，不含区域。实测（主仓后端 7116）：
+ * `/api/Admin/{Department|Role|User|Tenant}` → 200，`/api/Cube/Area` → 200，
+ * `/api/Admin/Area` → 404，`/api/{area}/{entity}/Index` → 500「要查看的数据[Index]不存在」。
+ * 即列表路由是 `/api/{area}/{entity}`（不带 `/Index`），区域不能一律硬编码 `Admin`。
+ *
+ * 这里只收录**已实测**的非 Admin 区域实体；未收录的实体沿用 Admin（绝大多数会员/租户实体在此）。
+ * 若某实体在其它区域，远程搜索会 404，由调用方按 {@link mapSearchUnavailableKey} 提示并降级。
+ */
+const ENTITY_AREAS: Record<string, string> = {
+  // Cube 区域的系统实体
+  area: 'Cube',
+  cronjob: 'Cube',
+};
+
+/**
+ * 构造关联表列表接口地址。
+ *
+ * 实测约束：用 `key` 作关键字参数（`q` 只有 User/Area 识别，Department/Role/Tenant 传 `q`
+ * 一律 0 行且不报错，会造成静默空列表）。
  *
  * @param provider 关联表信息
- * @returns 形如 `/api/Admin/Tenant`
+ * @returns 形如 `/api/Admin/Tenant`、`/api/Cube/Area`
  */
 export function mapSearchUrl(provider: MapProviderMeta): string {
   const entity = (provider.entity ?? '').trim();
-  return `/api/Admin/${encodeURIComponent(entity)}`;
+  const area = ENTITY_AREAS[entity.toLowerCase()] ?? 'Admin';
+  return `/api/${area}/${encodeURIComponent(entity)}`;
 }
 
 /**
- * 远程搜索所需请求参数：用户按 `key`，其它实体按 `q` 取前 20 条。
+ * 关联实体所属区域（供测试与排障使用）。
+ *
+ * @param provider 关联表信息
+ * @returns 区域名，如 `Admin` / `Cube`
+ */
+export function mapSearchArea(provider: MapProviderMeta): string {
+  const entity = (provider.entity ?? '').trim();
+  return ENTITY_AREAS[entity.toLowerCase()] ?? 'Admin';
+}
+
+/**
+ * 远程搜索所需请求参数。
+ *
+ * **`key` 才是通用关键字参数**（与 `/Cube/UserSearch?key=` 口径一致），对所有实体生效；
+ * `q` 仅 User/Area 识别，Department/Role/Tenant 传 `q` 会静默返回 0 行。
+ * 因此统一发 `key`，同时附带 `q` 兜底个别只认 `q` 的实体（多余参数被后端忽略）。
  *
  * @param provider 关联表信息
  * @param keyword 关键字（可为空，表示取默认前若干条）
  * @returns 请求参数
  */
 export function mapSearchParams(provider: MapProviderMeta, keyword: string): Record<string, unknown> {
+  void provider;
   const text = (keyword ?? '').trim();
-  if (isUserProvider(provider)) return text ? { key: text } : {};
-  return text ? { q: text, pageSize: MAP_SEARCH_LIMIT } : { pageSize: MAP_SEARCH_LIMIT };
+  const params: Record<string, unknown> = { pageSize: MAP_SEARCH_LIMIT };
+  if (text) {
+    // 统一发 key（通用关键字参数）；q 一并带上兜底个别只认 q 的实体，多余参数被后端忽略。
+    // 用户实体（/cube/UserSearch）同口径用 key。
+    params.key = text;
+    params.q = text;
+  }
+  return params;
+}
+
+/**
+ * 远程搜索失败（如实体不在 Admin 区域而 404）时的提示词条键。
+ *
+ * @returns 词条键，页面用 `$t()` 渲染
+ */
+export function mapSearchUnavailableKey(): string {
+  return '关联表不支持远程搜索，请改用其它筛选条件';
 }
 
 /** 关联键归一：整型键以数字提交，避免后端反序列化失败 */

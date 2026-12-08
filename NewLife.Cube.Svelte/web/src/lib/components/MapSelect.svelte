@@ -13,6 +13,7 @@
   import {
     isUserProvider,
     mapSearchParams,
+    mapSearchUnavailableKey,
     mapSearchUrl,
     normalizeMapOptions,
     normalizeMapKey,
@@ -43,6 +44,8 @@
   let loading = $state(false);
   let query = $state('');
   let options = $state<MapOption[]>([]);
+  /** 搜索失败原因（如实体不在 Admin 区域而 404、或未找到匹配项），空串表示无异常 */
+  let errorText = $state('');
   let searchInput: HTMLInputElement | null = $state(null);
   let timer: ReturnType<typeof setTimeout> | null = null;
   let seq = 0;
@@ -56,18 +59,26 @@
   async function load(keyword: string) {
     const current = ++seq;
     const meta = provider;
+    errorText = '';
     if (!meta) {
       options = [];
       return;
     }
+    const text = (keyword ?? '').trim();
     loading = true;
     try {
       const url = isUserProvider(meta) ? '/Cube/UserSearch' : mapSearchUrl(meta);
-      const res = await getApi().client.get(url, { params: mapSearchParams(meta, keyword) });
+      // 通用关键字参数是 key（q 仅个别实体识别，已一并带上兜底）
+      const res = await getApi().client.get(url, { params: mapSearchParams(meta, text) });
       if (current !== seq) return;
       options = normalizeMapOptions(meta, res?.data, selectedKey);
+      // 非空关键字查不到候选时明确提示，避免看起来像「没有数据」
+      if (text && options.length === 0) errorText = $t('未找到匹配项');
     } catch {
-      if (current === seq) options = [];
+      if (current !== seq) return;
+      options = [];
+      // 远程搜索不可用（例如实体不在 Admin 区域）时给出明确提示，而不是静默空列表
+      errorText = $t(mapSearchUnavailableKey());
     } finally {
       if (current === seq) loading = false;
     }
@@ -175,7 +186,7 @@
         {#if loading}
           <p class="map-empty">{$t('加载中…')}</p>
         {:else if options.length === 0}
-          <p class="map-empty">{$t('暂无数据')}</p>
+          <p class="map-empty" data-testid={testId ? `${testId}-empty` : undefined}>{errorText || $t('暂无数据')}</p>
         {:else}
           {#each options as option (String(option.value))}
             <button

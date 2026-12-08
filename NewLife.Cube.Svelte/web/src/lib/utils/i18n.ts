@@ -811,6 +811,11 @@ const DICT: Record<string, [string, string?]> = {
   '当前用户': ['Current user'],
   '处理中...': ['Working...'],
   '请从租户页面进入成员管理': ['Open tenant members from the tenant page'],
+  '未找到匹配项': ['No matching items found', 'لم يتم العثور على عناصر مطابقة'],
+  '关联表不支持远程搜索，请改用其它筛选条件': [
+    'Remote search is not available for this lookup; use another filter',
+    'البحث عن بُعد غير متاح لهذا الجدول المرتبط؛ استخدم مرشحًا آخر',
+  ],
   '成员列表按租户隔离，请先在「我的租户」中选择一个租户再进入。': [
     'Member lists are scoped to a tenant. Pick a tenant in "My tenants" and open members from there.',
     'قائمة الأعضاء مرتبطة بمستأجر. اختر مستأجرًا من "مستأجري" ثم افتح الأعضاء من هناك.',
