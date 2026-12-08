@@ -79,10 +79,14 @@ export function isUserProvider(provider: MapProviderMeta | null | undefined): bo
 /**
  * 关联表列表接口地址。
  *
- * 用户实体走 `Admin` 区域的通用列表接口，其余按实体名推导；后端路由大小写不敏感。
+ * 实测（主仓后端 7116）：`/api/Admin/Tenant?q=&pageSize=20`、`/api/Admin/Department`、
+ * `/api/Admin/Role` 均返回 `{ code: 0, data: [...] }` 且 `q` 生效（`q=zzz` 返回空），
+ * 用户实体走 `/Cube/UserSearch` 专用模糊检索。
+ * 这里统一走 `Admin` 区域下的实体控制器列表接口；实体若不在 Admin 区域（例如 Cube 区域的
+ * `CronJob`）该地址会 404，调用方需按 {@link mapSearchUrl} 的返回结果降级为不渲染远程搜索。
  *
  * @param provider 关联表信息
- * @returns 形如 `/api/Admin/User`
+ * @returns 形如 `/api/Admin/Tenant`
  */
 export function mapSearchUrl(provider: MapProviderMeta): string {
   const entity = (provider.entity ?? '').trim();

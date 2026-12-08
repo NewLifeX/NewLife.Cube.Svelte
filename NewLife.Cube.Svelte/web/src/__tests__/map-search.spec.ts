@@ -60,6 +60,17 @@ describe('关联字段远程模糊搜索（SPA-20r）', () => {
     expect(mapSearchParams(tenant, '甲')).toEqual({ q: '甲', pageSize: 20 });
   });
 
+  it('关联表列表接口地址与实测路由一致（Tenant / Department / Role 都在 Admin 区域）', () => {
+    const tenant = readMapProvider(mapField())!;
+    expect(mapSearchUrl(tenant)).toBe('/api/Admin/Tenant');
+    const dept = readMapProvider(mapField({ mapProvider: { entity: 'Department', key: 'Id', display: 'Name' } }))!;
+    expect(mapSearchUrl(dept)).toBe('/api/Admin/Department');
+    const role = readMapProvider(mapField({ mapProvider: { entity: 'Role', key: 'Id', display: 'Name' } }))!;
+    expect(mapSearchUrl(role)).toBe('/api/Admin/Role');
+    // 提交的是 display 对应的值（主键在 key 上，显示字段在 display 上）
+    expect(toMapOption(tenant, { Id: 3, Name: '默认租户', Code: 'default' })).toEqual({ value: 3, label: '默认租户' });
+  });
+
   it('结果归一：显示 display 字段、截断 20 条、保留已选值', () => {
     const tenant = readMapProvider(mapField())!;
     const rows = Array.from({ length: 25 }, (_, index) => ({ Id: index + 1, Name: `租户${index + 1}` }));
