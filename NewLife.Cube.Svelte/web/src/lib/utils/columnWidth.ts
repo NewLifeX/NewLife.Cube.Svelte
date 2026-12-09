@@ -5,6 +5,7 @@
  * 字段元数据可能给 PascalCase（`MinWidth`）。页面按内容测量后把宽度裁剪到区间内，
  * 超过上限由单元格省略并提供悬浮全文；未声明的列保持原有列宽规则。
  */
+import { resolveWidthRange } from '@newlifex/cube';
 
 /** 列宽区间 */
 export interface ColumnWidthRange {
@@ -15,28 +16,17 @@ export interface ColumnWidthRange {
 }
 
 /**
- * 读取列宽区间。
+ * 读取字段声明的列宽区间。
  *
- * - 同时声明上下限：按下限 → 上限区间自适应，逆序时自动纠正；
- * - 只声明下限：等价固定宽度；
- * - 均未声明：返回 null，交给既有列宽规则。
+ * 区间归一已上收到 `@newlifex/cube`：单端补齐默认上下限、写反自动交换。
  *
- * @param field 字段元数据（大小写不敏感）
- * @returns 列宽区间；未声明时为 null
+ * @param field 字段元数据
+ * @returns 区间；未声明时返回 null
  */
 export function widthRangeOf(field: Record<string, unknown> | null | undefined): ColumnWidthRange | null {
   if (!field) return null;
-  const read = (name: string): number => {
-    const pascal = name.replace(/^[a-z]/, (c) => c.toUpperCase());
-    const raw = field[name] ?? field[pascal];
-    const num = Number(raw);
-    return Number.isFinite(num) && num > 0 ? Math.round(num) : 0;
-  };
-  const min = read('minWidth');
-  const max = read('columnMaxWidth');
-  if (min > 0 && max > 0) return min <= max ? { min, max } : { min: max, max: min };
-  if (min > 0) return { min, max: min };
-  return null;
+  const range = resolveWidthRange(field as never);
+  return range ? { min: range.min, max: range.max } : null;
 }
 
 /**

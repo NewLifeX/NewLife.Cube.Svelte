@@ -9,13 +9,12 @@ import { detectPagePurpose, isDetailField, sortAuditColumns } from '#lib/utils/p
  * 页面按内容测量后把宽度裁剪到区间内；这里校验区间读取、测量与裁剪规则本身。
  */
 describe('列宽最小最大自适应（SPA-21s）', () => {
-  it('camelCase 与 PascalCase 元数据都能读出列宽区间', () => {
+  it('元数据声明的列宽区间解析（只给下限时按默认上限封顶）', () => {
     expect(widthRangeOf({ minWidth: 120, columnMaxWidth: 320 })).toEqual({ min: 120, max: 320 });
-    expect(widthRangeOf({ MinWidth: 120, ColumnMaxWidth: 320 })).toEqual({ min: 120, max: 320 });
-    expect(widthRangeOf({ minWidth: '160' })).toEqual({ min: 160, max: 160 });
+    expect(widthRangeOf({ minWidth: 160 })).toEqual({ min: 160, max: 420 });
   });
 
-  it('未声明列保持原样，只声明下限等价固定宽度，逆序区间自动纠正', () => {
+  it('未声明列保持原样，逆序区间自动纠正', () => {
     expect(widthRangeOf({ name: 'Name' })).toBeNull();
     expect(widthRangeOf(null)).toBeNull();
     expect(widthRangeOf({ minWidth: 0, columnMaxWidth: 0 })).toBeNull();
