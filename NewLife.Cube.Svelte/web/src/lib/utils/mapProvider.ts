@@ -11,6 +11,7 @@
  * 读取一律容错。
  */
 import type { DataField } from '@newlifex/cube';
+import { extractMapRows as extractMapRowsShared, toMapKey, toMapOption as toMapOptionShared } from '@newlifex/cube';
 
 /** 关联表信息（后端 DataField.MapProvider 的 JSON 形态） */
 export interface MapProviderMeta {
@@ -152,20 +153,22 @@ export function mapSearchUnavailableKey(): string {
   return '关联表不支持远程搜索，请改用其它筛选条件';
 }
 
-/** 关联键归一：整型键以数字提交，避免后端反序列化失败 */
+/**
+ * 关联键归一：整型键以数字提交，避免后端反序列化失败。
+ *
+ * 复用共享包的 `toMapKey`，各皮肤提交的关联键形态一致。
+ *
+ * @param value 原始值
+ * @returns 数字、字符串或 undefined
+ */
 export function normalizeMapKey(value: unknown): number | string | undefined {
-  if (value === null || value === undefined) return undefined;
-  const text = String(value).trim();
-  if (!text) return undefined;
-  if (/^-?\d+$/.test(text)) {
-    const num = Number(text);
-    return Number.isSafeInteger(num) ? num : text;
-  }
-  return text;
+  return toMapKey(value);
 }
 
 /**
  * 关联表行 → 下拉选项。
+ *
+ * 实现已上收到 `@newlifex/cube`；本皮肤只保留外层类型转换。
  *
  * @param provider 关联表信息
  * @param row 关联表行（大小写不敏感）
@@ -173,31 +176,20 @@ export function normalizeMapKey(value: unknown): number | string | undefined {
  */
 export function toMapOption(provider: MapProviderMeta, row: unknown): MapOption | null {
   if (!row || typeof row !== 'object') return null;
-  const source = row as Record<string, unknown>;
-  const rawKey = pick(source, provider.key) ?? pick(source, 'Id') ?? pick(source, 'id');
-  const value = normalizeMapKey(rawKey);
-  if (value === undefined) return null;
-  const label =
-    toText(pick(source, provider.display)) ||
-    toText(pick(source, 'displayName')) ||
-    toText(pick(source, 'name')) ||
-    toText(pick(source, 'Name')) ||
-    String(value);
-  return { value, label };
+  const one = toMapOptionShared(provider, row as Record<string, unknown>);
+  return one ? { value: one.value, label: one.label } : null;
 }
 
 /**
- * 从搜索响应中提取关联行，兼容响应信封（`{ data: [] }`）与裸数组。
+ * 从搜索响应中提取关联行，兼容响应信封与裸数组。
+ *
+ * 实现已上收到 `@newlifex/cube`。
  *
  * @param payload axios 响应体
  * @returns 关联表行数组
  */
 export function extractMapRows(payload: unknown): unknown[] {
-  if (Array.isArray(payload)) return payload;
-  const data = (payload as { data?: unknown } | null | undefined)?.data;
-  if (Array.isArray(data)) return data;
-  const nested = (data as { data?: unknown } | null | undefined)?.data;
-  return Array.isArray(nested) ? nested : [];
+  return extractMapRowsShared(payload);
 }
 
 /**
