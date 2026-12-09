@@ -16,7 +16,7 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
-    "@newlifex/cube": "0.2.0",
+    "@newlifex/cube": "0.3.0",
     "echarts": "^6.1.0",
     "marked": "^18.4.0"
   },

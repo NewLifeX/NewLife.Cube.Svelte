@@ -57,7 +57,7 @@ describe('SPA-55n 系统信息与服务器信息', () => {
   });
 
   it('列表字段取值容错：后端下发的列宽区间能读出', () => {
-    const camel = widthRangeOf({ name: 'Remark', minWidth: 320, columnMaxWidth: 640 });
+    const camel = widthRangeOf({ name: 'Remark', minWidth: 320, maxWidth: 640 });
     expect(camel).toEqual({ min: 320, max: 640 });
     // 未声明区间返回 null，不看其它键名
     expect(widthRangeOf({ name: 'Name' })).toBeNull();

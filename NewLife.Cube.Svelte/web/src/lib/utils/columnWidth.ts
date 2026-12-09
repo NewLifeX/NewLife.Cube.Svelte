@@ -1,7 +1,7 @@
 /**
  * 列表列宽区间（SPA-21s）。
  *
- * 后端 `ListField.MinWidth` / `ColumnMaxWidth` 以 `minWidth` / `columnMaxWidth` 下发，
+ * 后端 `ListField.MinWidth` / `MaxWidth` 以 `minWidth` / `maxWidth` 下发，
  * 字段元数据可能给 PascalCase（`MinWidth`）。页面按内容测量后把宽度裁剪到区间内，
  * 超过上限由单元格省略并提供悬浮全文；未声明的列保持原有列宽规则。
  */

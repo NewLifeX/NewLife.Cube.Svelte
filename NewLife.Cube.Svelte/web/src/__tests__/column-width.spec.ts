@@ -10,19 +10,19 @@ import { detectPagePurpose, isDetailField, sortAuditColumns } from '#lib/utils/p
  */
 describe('列宽最小最大自适应（SPA-21s）', () => {
   it('元数据声明的列宽区间解析（只给下限时按默认上限封顶）', () => {
-    expect(widthRangeOf({ minWidth: 120, columnMaxWidth: 320 })).toEqual({ min: 120, max: 320 });
+    expect(widthRangeOf({ minWidth: 120, maxWidth: 320 })).toEqual({ min: 120, max: 320 });
     expect(widthRangeOf({ minWidth: 160 })).toEqual({ min: 160, max: 420 });
   });
 
   it('未声明列保持原样，逆序区间自动纠正', () => {
     expect(widthRangeOf({ name: 'Name' })).toBeNull();
     expect(widthRangeOf(null)).toBeNull();
-    expect(widthRangeOf({ minWidth: 0, columnMaxWidth: 0 })).toBeNull();
-    expect(widthRangeOf({ minWidth: 300, columnMaxWidth: 200 })).toEqual({ min: 200, max: 300 });
+    expect(widthRangeOf({ minWidth: 0, maxWidth: 0 })).toBeNull();
+    expect(widthRangeOf({ minWidth: 300, maxWidth: 200 })).toEqual({ min: 200, max: 300 });
   });
 
   it('内容短时取最小值，长时撑到上限后截断', () => {
-    const range = widthRangeOf({ minWidth: 120, columnMaxWidth: 320 });
+    const range = widthRangeOf({ minWidth: 120, maxWidth: 320 });
     expect(clampColumnWidth(range, 40)).toBe(120);
     expect(clampColumnWidth(range, 210)).toBe(210);
     expect(clampColumnWidth(range, 900)).toBe(320);
@@ -32,13 +32,13 @@ describe('列宽最小最大自适应（SPA-21s）', () => {
   it('日志实体按用途判定：传原始实体名而非本地化显示名', () => {
     const logFields = [
       { name: 'Category' },
-      { name: 'Action', minWidth: 120, columnMaxWidth: 220 },
-      { name: 'Remark', minWidth: 320, columnMaxWidth: 640 },
+      { name: 'Action', minWidth: 120, maxWidth: 220 },
+      { name: 'Remark', minWidth: 320, maxWidth: 640 },
       { name: 'LinkId' },
       { name: 'Success', displayName: 'Result', typeName: 'Boolean' },
       { name: 'UserName' },
-      { name: 'TraceId', minWidth: 80, columnMaxWidth: 160 },
-      { name: 'CreateTime', minWidth: 90, columnMaxWidth: 160 },
+      { name: 'TraceId', minWidth: 80, maxWidth: 160 },
+      { name: 'CreateTime', minWidth: 90, maxWidth: 160 },
     ];
     expect(detectPagePurpose({ entity: 'Log', route: '/Admin/Log' })).toBe('audit');
     // 本地化显示名不参与判断，仅实体原始名/路由兜底
@@ -51,7 +51,7 @@ describe('列宽最小最大自适应（SPA-21s）', () => {
   });
 
   it('按单元格实测内容撑开：短内容取下限，长内容到上限，未声明列不参与', () => {
-    const field = { name: 'OAuthType', minWidth: 120, columnMaxWidth: 300 };
+    const field = { name: 'OAuthType', minWidth: 120, maxWidth: 300 };
     const groups = new Map<string, ArrayLike<Element>>([
       ['OAuthType', [{ scrollWidth: 260 }, { scrollWidth: 80 }] as unknown as ArrayLike<Element>],
     ]);
@@ -69,7 +69,7 @@ describe('列宽最小最大自适应（SPA-21s）', () => {
   });
 
   it('测量前施加下限：被表格夹紧的短内容列也能撑到 minWidth', () => {
-    const field = { name: 'TraceId', minWidth: 80, columnMaxWidth: 160 };
+    const field = { name: 'TraceId', minWidth: 80, maxWidth: 160 };
     // 模拟布局：未施加下限时 scrollWidth 只有 30（被夹紧），施加后才能量到真实内容
     const cell = { scrollWidth: 30 } as unknown as Element;
     const groups = new Map<string, ArrayLike<Element>>([['TraceId', [cell] as unknown as ArrayLike<Element>]]);
