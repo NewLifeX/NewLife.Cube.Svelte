@@ -1,81 +1,20 @@
 /**
  * 离线中国地图（SPA-30r）。
  *
- * 列表图表入口探测到 `series.type=map` 时，用随包发布的 GeoJSON 注册 ECharts 地图，
+ * 省份名归一与地图 option 组装已上收到 `@newlifex/cube`，各皮肤同一份口径；
+ * 本文件只保留 Svelte 宿主相关部分：GeoJSON 随包加载、visualMap 组装与占位文案。
  * 不引用任何在线地图服务（不加载天地图/百度/高德等瓦片或服务端 JSON）。
- *
- * 名称归一：地区库给的是「北京市」「内蒙古自治区」全称，GeoJSON 用「北京」「内蒙古」简称；
- * 数据侧统一过一遍 {@link toProvinceShortName}，地图才能着色。
  */
-
-/** ECharts 地图注册名，与 `series.map`（缺省）及散点 `coordinateSystem=geo` 共用 */
-export const CHINA_MAP_NAME = 'china';
-
-/** 省份简称 → 全称（地区库口径） */
-const PROVINCE_FULL: Record<string, string> = {
-  北京: '北京市',
-  天津: '天津市',
-  上海: '上海市',
-  重庆: '重庆市',
-  河北: '河北省',
-  山西: '山西省',
-  辽宁: '辽宁省',
-  吉林: '吉林省',
-  黑龙江: '黑龙江省',
-  江苏: '江苏省',
-  浙江: '浙江省',
-  安徽: '安徽省',
-  福建: '福建省',
-  江西: '江西省',
-  山东: '山东省',
-  河南: '河南省',
-  湖北: '湖北省',
-  湖南: '湖南省',
-  广东: '广东省',
-  海南: '海南省',
-  四川: '四川省',
-  贵州: '贵州省',
-  云南: '云南省',
-  陕西: '陕西省',
-  甘肃: '甘肃省',
-  青海: '青海省',
-  台湾: '台湾省',
-  内蒙古: '内蒙古自治区',
-  广西: '广西壮族自治区',
-  西藏: '西藏自治区',
-  宁夏: '宁夏回族自治区',
-  新疆: '新疆维吾尔自治区',
-  香港: '香港特别行政区',
-  澳门: '澳门特别行政区',
-};
-
-const ADMIN_SUFFIX = /(特别行政区|维吾尔自治区|壮族自治区|回族自治区|自治区|省|市)$/u;
-
-/**
- * 行政区划名归一为地图简称。
- *
- * @param name 地区名（全称或简称）
- * @returns 简称；无法识别时原样返回
- */
-export function toProvinceShortName(name: string | null | undefined): string {
-  const text = String(name ?? '').trim();
-  if (!text) return '';
-  const short = text.replace(ADMIN_SUFFIX, '');
-  return short || text;
-}
-
-/**
- * 行政区划名归一为地图可识别的省名（向后兼容全称写法）。
- *
- * @param name 地区名
- * @returns 全称；无法识别时原样返回
- */
-export function normalizeProvinceName(name: string | null | undefined): string {
-  const text = String(name ?? '').trim();
-  if (!text) return '';
-  if (Object.values(PROVINCE_FULL).includes(text)) return text;
-  return PROVINCE_FULL[toProvinceShortName(text)] ?? text;
-}
+export {
+  CHINA_MAP_NAME,
+  PROVINCE_FULL_NAMES,
+  toProvinceShortName,
+  normalizeProvinceName,
+  isMapSeries,
+  normalizeMapOption,
+  isMapChartEmpty,
+} from '@newlifex/cube';
+import { isMapSeries } from '@newlifex/cube';
 
 /** 图表项（后端 `charts` 下发 ECharts option 本身） */
 export type ChartOption = Record<string, unknown>;
@@ -89,7 +28,7 @@ export type ChartOption = Record<string, unknown>;
 export function hasMapSeries(option: ChartOption | null | undefined): boolean {
   const series = option?.series;
   if (!Array.isArray(series)) return false;
-  return series.some((item) => (item as Record<string, unknown> | null)?.type === 'map');
+  return series.some((item) => isMapSeries(item));
 }
 
 /**
@@ -102,31 +41,6 @@ export function hasScatterSeries(option: ChartOption | null | undefined): boolea
   const series = option?.series;
   if (!Array.isArray(series)) return false;
   return series.some((item) => ['scatter', 'effectscatter'].includes(String((item as Record<string, unknown> | null)?.type ?? '').toLowerCase()));
-}
-
-/**
- * 归一地图系列数据里的行政区划名，并补注册名。
- *
- * @param option 图表项
- * @returns 新的图表项；非地图图表原样返回
- */
-export function normalizeMapOption(option: ChartOption): ChartOption {
-  const series = option?.series;
-  if (!Array.isArray(series)) return option;
-  const next = series.map((item) => {
-    const one = item as Record<string, unknown> | null;
-    if (one?.type !== 'map') return item;
-    const data = Array.isArray(one.data) ? one.data : [];
-    return {
-      ...one,
-      map: (one.map as string) || CHINA_MAP_NAME,
-      data: data.map((raw) => {
-        const row = raw as Record<string, unknown>;
-        return typeof row?.name === 'string' ? { ...row, name: toProvinceShortName(row.name) } : raw;
-      }),
-    };
-  });
-  return { ...option, series: next };
 }
 
 /**
