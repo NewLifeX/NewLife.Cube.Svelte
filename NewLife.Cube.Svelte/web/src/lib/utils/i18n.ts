@@ -34,6 +34,7 @@ const DICT: Record<string, [string, string?]> = {
   管理后台: ['Admin console', 'وحدة الإدارة'],
   租户: ['Tenant', 'المستأجر'],
   我的租户: ['My tenants', 'مستأجرو'],
+  '正在登录：{0}': ['Signing in to: {0}', 'تسجيل الدخول إلى: {0}'],
   当前租户: ['Current tenant', 'المستأجر الحالي'],
   加入时间: ['Joined at', 'تاريخ الانضمام'],
   已停用: ['Disabled', 'معطّل'],

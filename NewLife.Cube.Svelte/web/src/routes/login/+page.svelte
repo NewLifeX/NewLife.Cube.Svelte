@@ -72,6 +72,12 @@
   const registerEnabled = $derived(loginConfig?.register?.enabled === true);
   const forgotEnabled = $derived(smsEnabled || mailEnabled);
   const enableTenant = $derived(loginConfig?.enableTenant === true);
+  // 已开启「登录页显示租户」且解析到租户时提示，避免用户进到默认租户而毫不知情
+  const tenantTip = $derived(
+    loginConfig?.loginShowTenant && loginConfig?.tenantName
+      ? $t('正在登录：{0}', loginConfig.tenantName)
+      : '',
+  );
 
   const backgroundStyle = $derived(
     site?.loginBackground ? `background-image: url(${site.loginBackground}); background-size: cover;` : '',
@@ -447,6 +453,10 @@
                 </button>
               </div>
             </div>
+          {/if}
+          {#if tenantTip}
+            <!-- 多租户：明确告知正在登录哪个租户（后端已用 EnableTenant && LoginShowTenant 合成该开关） -->
+            <div class="rounded border p-2 text-sm" style="border-color: var(--border); color: var(--text-secondary)" data-testid="login-tenant-tip">{tenantTip}</div>
           {/if}
           {#if enableTenant}
             <div>
